@@ -960,34 +960,47 @@ Dependencies & risks / Next action.
 ### Phase 4 — Content completion
 *Objective: every customer-facing page carries real, owner-approved information.*
 
-**P4.1 — Shipping, Returns and FAQ pages (storefront roadmap R1)** · *NOT STARTED* — FAQ and No Refund Policy content received 2026-11-16, reviewed 2026-11-17; implementation awaits owner approval
+**P4.1 — Shipping, Returns and FAQ pages (storefront roadmap R1)** · *BUILT (Local, uncommitted)* — FAQ and No Refund Policy built 2026-11-17; Shipping & Delivery page with the Lapaz, Accra location map built 2026-11-17 from owner content; awaiting owner review
 - Required: real shipping, delivery, returns and FAQ information.
-- Exists:
-  - "Coming soon" stubs of about 36 words each (`shipping.html`, `returns.html`, `FAQ.html`);
-  - **owner content received 2026-11-16** and kept verbatim, outside the repositories, in
-    `owner-content\2026-11-16-faq.txt` and `owner-content\2026-11-16-no-refund-policy.txt` (project folder);
-  - owner rules for implementing it: the FAQ and the No Refund Policy are separate pages; every FAQ returns answer
-    must match the policy (all sales final, no refunds; exchange/replacement only for damaged or incorrect items
-    reported within 24 hours of delivery, with photo/video evidence, unused and in the original packaging); the
-    FAQ's old 7-day refund promise is dropped; nothing missing is invented.
-  - **content review done 2026-11-17** (`owner-content\2026-11-17-R1-content-review.md`, review only, no page edited):
-    - three FAQ answers conflict with the policy — "Can I return a perfume?" (7-day full refund), "What if my order
-      arrives damaged, leaking or wrong?" ("a replacement or a refund", no 24-hour limit, photo only) and "How do I
-      get a refund?" — each with proposed replacement wording;
-    - accuracy limitations: the FAQ points customers to Fragrance Notes, but only 5 of 166 active products have real
-      notes; "bank card or mobile money" depends on the Paystack account's enabled channels (not verified);
-  - **support contact details received 2026-11-17**: email Neofragrances001@gmail.com, phone/WhatsApp 0505731824 —
-    to replace the policy's placeholders when it is implemented. **Owner decision (2026-11-17):** these are used for
-    the No Refund Policy and related customer-support content only; the site-wide footer and the Contact page keep
-    Ambitiousn9@icloud.com (not replaced site-wide).
+- Owner content and decisions:
+  - FAQ and No Refund Policy received 2026-11-16, kept verbatim outside the repositories in
+    `owner-content/2026-11-16-faq.txt` and `owner-content/2026-11-16-no-refund-policy.txt`; review in
+    `owner-content/2026-11-17-R1-content-review.md`;
+  - rules: separate pages; every FAQ returns answer matches the policy (all sales final, no refunds; exchange or
+    replacement only for damaged or incorrect items reported within 24 hours of delivery, with photo/video evidence,
+    unused and in the original packaging); the old 7-day refund promise is dropped; nothing missing is invented;
+  - **approved 2026-11-17:** the implementation scope; the three FAQ rewordings ("Can I return a perfume?", "What if
+    my order arrives damaged, leaking or wrong?", "How do I get a refund?"); the fragrance-notes answer gains "Where
+    notes have been added …" and an offer to describe the scent (only 5 of 166 active products have real notes);
+    "a bank card or mobile money" is kept as written (owner confirms both Paystack channels); the footer and
+    mobile-menu link is named "Refund Policy";
+  - support contacts for the policy and related support content only: Neofragrances001@gmail.com and 0505731824;
+    the footer and Contact page keep Ambitiousn9@icloud.com (owner decision 2026-11-17).
+- Exists (2026-11-17, LOCAL, uncommitted):
+  - `FAQ.html`: all 27 owner questions in 7 groups as an accessible `<details>` accordion (works without JavaScript);
+    the owner's text verbatim except the approved changes (95 of 100 owner sentences unchanged; the other five are
+    the four replaced returns sentences and the document title, shown as the page heading); indexable, canonical,
+    in `sitemap.xml`;
+  - `returns.html` is now the **No Refund Policy** (same address, so existing links keep working): the owner's text
+    verbatim (31 of 33 sentences; the other two are the placeholders, now the support email, phone and a WhatsApp
+    link); indexable, canonical, in `sitemap.xml`;
+  - footer (`js/layout.js`) and mobile menu (`js/mobile-drawer.js`): "Returns & Refunds" → "Refund Policy";
+  - Contact page: its "shipping and returns information" answer now points to the No Refund Policy and the FAQ
+    (it said the returns page was being prepared); the Contact page email is unchanged;
+  - product page Shipping & Returns tab: "All sales are final: please read our No Refund Policy …"; new inline-script
+    hash in all 52 storefront `_headers` rules;
+  - `css/pages.css`: FAQ group headings and policy headings/lists.
 - Remains:
-  - owner approval of the implementation scope and of the three proposed FAQ rewordings;
-  - owner confirmation of the two accuracy points (fragrance notes, payment channels);
-  - the policy's placeholders stay unpublished until implementation, then take the details above;
-  - Shipping & Delivery page: still needs owner-approved content.
-- Evidence: the files above; page text check (2026-11-14).
+  - **Shipping & Delivery page**: still "Coming soon" (noindex, not in the sitemap) — needs owner-approved content;
+  - commit with owner approval; production needs the frontend release (Phase 7).
+- Evidence: frontend `tests/faq-refund-policy-tests.js` 16/16 (27 questions, no refund promise, approved answers
+  exact, policy conditions verbatim, no placeholder, support contacts, "Refund Policy" label, Contact keeps
+  Ambitiousn9@icloud.com, product-page tab, sitemap); all 16 frontend suites green (storefront CSP 34/34); sentence-
+  by-sentence comparison with the owner documents (above); real-browser check under the real `_headers` CSP at
+  1366/390/320px 24/24 (accordion by mouse and keyboard, footer and mobile-menu labels, policy contacts, footer and
+  Contact still Ambitiousn9@icloud.com, product-page tab, no overflow, CSP violations or errors).
 - Dependencies & risks: owner-supplied facts only (section 7); P4.2 (privacy, terms) is separate.
-- Next action: owner approves the implementation scope and the FAQ returns rewording.
+- Next action: owner reviews and approves committing; owner supplies Shipping & Delivery content.
 
 **P4.2 — Privacy Policy and Terms of Service** · *PARTIALLY COMPLETE — BLOCKED (owner/legal)*
 - Required: complete policies covering what the site actually does.
@@ -1369,16 +1382,36 @@ Dependencies & risks / Next action.
 
 Nothing here may be invented; each item waits for the owner.
 
-- **Shipping and delivery facts** — areas, fees (the site charges a GH₵8 flat fee), timescales, couriers (P4.1). Still
-  needed for a separate Shipping & Delivery page (the FAQ mentions same-day Accra delivery before 2 PM and 2–3
-  business days nationwide).
-- **Returns policy** — **received 2026-11-16** as a No Refund Policy (`owner-content/2026-11-16-no-refund-policy.txt`).
+- **Shipping and delivery facts** — **received 2026-11-17** (ten sections plus the Lapaz, Accra location,
+  5.607870, -0.248460, its Apple Maps link and, later, its Google Maps link); **built 2026-11-17** as `shipping.html`
+  (P4.1). The map preview (OpenStreetMap embed, inert) is one link to Google Maps at the exact coordinates, with
+  separate Google Maps and Apple Maps buttons; CSP `frame-src` gains only `https://www.openstreetmap.org/export/embed.html`,
+  and visitors' browsers contact OpenStreetMap (privacy page, P4.2).
+- **Delivery fee — RESOLVED by a policy change: product-only payments (owner decision 2026-11-17; BUILT local,
+  uncommitted).** The website now charges for products only; NeoFragrances contacts each customer after the order to
+  agree the delivery fee for their location and settles it separately. The flat GH₵8 (`SHIPPING_FLAT_PESEWAS`) was
+  removed from `pricing.js` (`total = subtotal − discount`), so the cart quote, payment initialisation and the signed
+  snapshot all carry the product-only amount; verification is unchanged (Paystack amount must equal the signed total).
+  There never was a Legon-specific rule in code. Payments started before the change keep their signed GH₵8 and settle
+  exactly as signed (`legacyDeliveryCharged`); historical orders are untouched and still show the GH₵8 as an
+  adjustment. A 100%-discount order (GH₵0.00) is now refused with `NOTHING_TO_PAY` before Paystack. Cart, checkout
+  notice (owner-approved wording), payment confirmation, confirmation email, admin order view ("Delivery fee: To be
+  agreed with customer separately"), FAQ and Shipping page updated. Deploy the backend and frontend together.
+- **Delivery phone REQUIRED (owner decision 2026-11-17; BUILT local, uncommitted).** Every delivery address must carry a
+  valid phone (`isValidDeliveryPhone`: digits/spaces/hyphens, optional leading "+", 9–15 digits), enforced by
+  `POST/PUT /api/addresses` (`PHONE_REQUIRED` / `INVALID_PHONE`) and again at payment start (`ADDRESS_PHONE_REQUIRED`,
+  before pricing or Paystack; a phone in the request body is ignored). Addresses saved earlier without one: checkout
+  flags them, blocks Pay and asks for the number — saved in place (PUT, ownership-checked) or, if the address is locked
+  by an order, on a new copy (POST) so order history is unchanged. The order references the address, which locks once
+  used. Admin order view shows the order's delivery phone and calls/WhatsApps it first. No migration (the
+  `addresses.phone` column stays nullable for historical rows). The customer profile phone stays optional.
+- **Returns policy** — **received 2026-11-16** as a No Refund Policy (`owner-content/2026-11-16-no-refund-policy.txt`); **built 2026-11-17** as `returns.html` (P4.1).
   Support contact details for its placeholders **received 2026-11-17**: email Neofragrances001@gmail.com,
   phone/WhatsApp 0505731824 (`owner-content/2026-11-17-R1-content-review.md`) — for the No Refund Policy and related
-  customer-support content only; the footer and Contact page keep Ambitiousn9@icloud.com (owner decision 2026-11-17);
-  placeholders stay unpublished until the policy is implemented (P4.1).
-- **FAQ** — **received 2026-11-16** (`owner-content/2026-11-16-faq.txt`); three returns answers conflict with the
-  No Refund Policy — proposed rewording awaiting owner approval (`owner-content/2026-11-17-R1-content-review.md`) (P4.1).
+  customer-support content only; the footer and Contact page keep Ambitiousn9@icloud.com (owner decision 2026-11-17).
+  The policy's two placeholders now carry these details in `returns.html`; no placeholder text is published (P4.1).
+- **FAQ** — **received 2026-11-16** (`owner-content/2026-11-16-faq.txt`); **built 2026-11-17** with the owner-approved rewording of three returns answers that conflicted with the
+  No Refund Policy (`owner-content/2026-11-17-R1-content-review.md`) (P4.1).
 - **Privacy Policy and Terms** — full text or approval (P4.2).
 - **Product photos** for the 26 products without an image, plus licence confirmation (P3.6, P3.7).
 - **Hero image licence** (`images/hero/hero-banner.jpg`) (P3.7).
