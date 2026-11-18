@@ -128,7 +128,11 @@ const results = []; const check = (n, c, x = "") => { results.push(!!c); console
     /* 9–11. Delivery + payment */
     await waitFor(`!!document.getElementById("address-form")`);
     check("6b. authenticated request sends the JWT (GET /api/addresses)", !!net.find(n => n.path === "/api/addresses" && n.method === "GET" && n.bearer && n.status === 200));
-    await ev(fill([["addr-name", "Auth E2E"], ["addr-line1", "5 Test Lane"], ["addr-city", "Kumasi"]]));
+    // Delivery phone required (2026-11-17): an invalid phone is refused before any request, then a valid one is used.
+    await ev(fill([["addr-name", "Auth E2E"], ["addr-line1", "5 Test Lane"], ["addr-city", "Kumasi"], ["addr-phone", "12345"]]));
+    await ev(`document.getElementById("save-address-btn").click(); true`);
+    check("9a. invalid phone flagged with the delivery-phone message, nothing sent", await waitFor(`document.getElementById("addr-phone").getAttribute("aria-invalid") === "true"`) && /contact you to arrange delivery/.test(await ev(`document.getElementById("addr-error").textContent`)) && !(lastNet("/api/addresses", "POST")));
+    await ev(fill([["addr-phone", "0244 123 456"]]));
     await ev(`document.getElementById("save-address-btn").click(); true`);
     await waitFor(`!!document.querySelector(".nf-address.is-selected")`);
     check("9. delivery address added and selected", await ev(`!!document.querySelector(".nf-address.is-selected")`) && (lastNet("/api/addresses", "POST") || {}).status === 201);

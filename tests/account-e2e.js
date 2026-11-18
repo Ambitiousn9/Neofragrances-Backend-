@@ -122,7 +122,10 @@ const SHOTS = path.join(__dirname, "m4-shots"); fs.mkdirSync(SHOTS, { recursive:
     check("4c. add form: every input has a label", await ev(`[...document.querySelectorAll("#address-form input:not([type=checkbox])")].every(i => document.querySelector('label[for="'+i.id+'"]'))`));
     await ev(`document.querySelector("#address-form [type=submit]").click(); true`);
     check("4d. required-field validation shown before any request", await waitFor(`document.getElementById("ad-name").getAttribute("aria-invalid") === "true"`) && !lastNet("/api/addresses", "POST"));
-    await ev(`(()=>{const f=document.getElementById("address-form"); f.fullName.value="Akosua Mensah"; f.addressLine1.value="77 Spintex Road"; f.city.value="Tema"; f.label.value="Parents"; f.querySelector("[type=submit]").click(); return true;})()`);
+    // Delivery phone is required (2026-11-17): everything else filled, no phone → flagged, nothing sent.
+    await ev(`(()=>{const f=document.getElementById("address-form"); f.fullName.value="Akosua Mensah"; f.addressLine1.value="77 Spintex Road"; f.city.value="Tema"; f.label.value="Parents"; f.phone.value=""; f.querySelector("[type=submit]").click(); return true;})()`);
+    check("4d2. missing phone flagged with the delivery-phone message before any request", await waitFor(`document.getElementById("ad-phone").getAttribute("aria-invalid") === "true"`) && /contact you to arrange delivery/.test(await ev(`document.querySelector("#address-form .nf-form-status").textContent`)) && !lastNet("/api/addresses", "POST"));
+    await ev(`(()=>{const f=document.getElementById("address-form"); f.phone.value="0244 555 777"; f.querySelector("[type=submit]").click(); return true;})()`);
     await waitFor(`document.querySelectorAll(".nf-addr-card").length === 3`);
     check("4e. address added (POST 201)", (lastNet("/api/addresses", "POST") || {}).status === 201);
     const newId = (await q("SELECT id FROM addresses WHERE user_id = ? AND address_line1 = '77 Spintex Road'", [A]))[0]?.id;

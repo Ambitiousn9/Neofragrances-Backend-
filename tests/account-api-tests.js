@@ -101,7 +101,12 @@ const call = async (method, url, token, body) => {
     r = await call("DELETE", `/api/addresses/${a3}`, tA);
     const defsAfter = await q("SELECT id FROM addresses WHERE user_id=? AND is_default=1", [A]);
     check("DELETE default address → another becomes default", r.status === 200 && defsAfter.length === 1 && defsAfter[0].id !== a3, `new default ${defsAfter[0]?.id}`);
-    r = await call("POST", "/api/addresses", tA, { fullName: "Alice", addressLine1: "9 St", city: "Accra", country: "Ghana" }); check("existing POST /api/addresses still works", r.status === 201);
+    // Delivery phone is required on every address since 2026-11-17 (owner decision).
+    r = await call("POST", "/api/addresses", tA, { fullName: "Alice", addressLine1: "9 St", city: "Accra", country: "Ghana", phone: "0244000010" }); check("existing POST /api/addresses still works (with the now-required phone)", r.status === 201);
+    r = await call("POST", "/api/addresses", tA, { fullName: "Alice", addressLine1: "10 St", city: "Accra", country: "Ghana" });
+    check("POST /api/addresses without a phone → 400 PHONE_REQUIRED, nothing saved", r.status === 400 && r.data.code === "PHONE_REQUIRED" && (await q("SELECT id FROM addresses WHERE user_id=? AND address_line1='10 St'", [A])).length === 0, `${r.status} ${r.data && r.data.code}`);
+    r = await call("PUT", `/api/addresses/${a2}`, tA, { label: "Office", fullName: "Alice M", addressLine1: "2 New St", city: "Tema", country: "Ghana", phone: "12" });
+    check("PUT own address with an invalid phone → 400 INVALID_PHONE, phone unchanged", r.status === 400 && r.data.code === "INVALID_PHONE" && (await q("SELECT phone FROM addresses WHERE id=?", [a2]))[0].phone === "0244000000", `${r.status} ${r.data && r.data.code}`);
     r = await call("DELETE", `/api/addresses/${a2}`); check("address endpoints require login", r.status === 401);
 
     /* ---------- orders ---------- */

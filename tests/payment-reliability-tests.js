@@ -63,7 +63,9 @@ Object.assign(process.env, {
 const USER_A = 990201, USER_B = 990202;
 const P1 = 990301, P2 = 990302;
 const ADDR_A = 990401, ADDR_B = 990402;   // delivery addresses of USER_A and USER_B
-const addresses = { [ADDR_A]: USER_A, [ADDR_B]: USER_B };
+const ADDR_A_NOPHONE = 990403;             // USER_A's address saved before phones were required (2026-11-17)
+const addresses = { [ADDR_A]: USER_A, [ADDR_B]: USER_B, [ADDR_A_NOPHONE]: USER_A };
+const addressPhones = { [ADDR_A]: "0244000101", [ADDR_B]: "0244000102", [ADDR_A_NOPHONE]: null };
 let store = {
   products: { [P1]: { id: P1, name: "Reliability Test Scent", price: "100.00", stock_qty: 50, deleted_at: null },
               [P2]: { id: P2, name: "Reliability Sold Out", price: "100.00", stock_qty: 0, deleted_at: null } },
@@ -80,6 +82,11 @@ async function fakeQuery(sql, params = [], tx) {
   if (s === "SELECT id FROM addresses WHERE id = ? AND user_id = ?") {
     const id = Number(params[0]);
     return [addresses[id] === Number(params[1]) ? [{ id }] : [], []];
+  }
+  // Payment start also reads the delivery phone (required since 2026-11-17).
+  if (s === "SELECT id, phone FROM addresses WHERE id = ? AND user_id = ?") {
+    const id = Number(params[0]);
+    return [addresses[id] === Number(params[1]) ? [{ id, phone: addressPhones[id] }] : [], []];
   }
   if (s === "SELECT full_name, email FROM users WHERE id = ?") return [[{ full_name: "Reliability Test", email: `rel-${params[0]}@example.invalid` }], []];
   if (s === "SELECT id, name, price, stock_qty FROM products WHERE id IN (?) AND deleted_at IS NULL") {
@@ -200,6 +207,8 @@ let refSeq = 0;
 function newRef() { refSeq++; return `NF-${Date.now()}-${USER_A}-rel${String(refSeq).padStart(4, "0")}`; }
 function makePayment({ userId = USER_A, productId = P1, qty = 1, status = "success", txOverrides = {}, mode = "tx", reference } = {}) {
   const ref = reference || newRef();
+  // Deliberately a PRE-CHANGE snapshot (flat GH₵8 delivery signed in): payments started before product-only
+  // payments must still settle exactly as signed.
   const unit = 10000, total = unit * qty + 800;
   const snapshot = { v: 1, reference: ref, userId, addressId: null, couponId: null, currency: "GHS", subtotal: unit * qty, discount: 0, shipping: 800, total, lines: [{ productId, qty, offerId: null, unitPrice: unit, name: "Reliability Test Scent" }] };
   const { payload, sig } = pricing.signSnapshot(snapshot);
@@ -384,7 +393,8 @@ async function backendTests() {
   // --- initialize ---
   initMode = "ok";
   r = await initialize();
-  check("I1 initialize: 200 with the Paystack URL; Paystack asked for the server-calculated amount", r.status === 200 && r.data.authorizationUrl && lastInitBody && lastInitBody.amount === 10800 && lastInitBody.currency === "GHS", { status: r.status, amount: lastInitBody && lastInitBody.amount });
+  // Product-only payments (2026-11-17): the GH₵100 product costs exactly 10000 pesewas online (no delivery fee).
+  check("I1 initialize: 200 with the Paystack URL; Paystack asked for the server-calculated amount (products only, no delivery fee)", r.status === 200 && r.data.authorizationUrl && lastInitBody && lastInitBody.amount === 10000 && lastInitBody.currency === "GHS", { status: r.status, amount: lastInitBody && lastInitBody.amount });
   initMode = "http500";
   r = await initialize();
   check("I2 initialize: Paystack HTTP 500 → 502 PAYSTACK_INIT_FAILED", r.status === 502 && r.data.code === "PAYSTACK_INIT_FAILED", { status: r.status, code: r.data.code });
@@ -400,6 +410,10 @@ async function backendTests() {
   lastInitBody = null;
   r = await initialize({ addressId: ADDR_B });
   check("I5 initialize: another customer's address → 400 INVALID_ADDRESS, Paystack never asked", r.status === 400 && r.data.code === "INVALID_ADDRESS" && lastInitBody === null, { status: r.status, code: r.data.code });
+  lastInitBody = null;
+  r = await initialize({ addressId: ADDR_A_NOPHONE, phone: "0244999999" });
+  check("I5b initialize: own address without a phone → 400 ADDRESS_PHONE_REQUIRED (a phone in the request body doesn't bypass it), Paystack never asked",
+    r.status === 400 && r.data.code === "ADDRESS_PHONE_REQUIRED" && lastInitBody === null, { status: r.status, code: r.data.code });
   r = await initialize();
   check("I6 initialize: own address → 200, signed snapshot carries it", r.status === 200 && lastInitBody && JSON.parse(lastInitBody.metadata.nf_order).addressId === ADDR_A, { status: r.status });
 

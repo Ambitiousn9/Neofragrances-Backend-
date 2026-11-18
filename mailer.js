@@ -100,9 +100,16 @@ async function sendViaSendGrid({ to, subject, html }) {
 // Formats an amount in Ghana cedis for emails, e.g. GH₵1,250.00
 const ghs = amount => `GH₵${Number(amount).toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-async function sendOrderConfirmation({ to, customerName, orderId, items, subtotal, discount, shipping, total }) {
+// Product-only payments: the delivery fee is agreed with the customer after the order and is
+// never part of the online payment. deliveryChargedOnline is > 0 only for a payment started
+// before that change, which did include a flat delivery charge.
+const DELIVERY_SEPARATE_TEXT = "This payment covers your products only. Delivery is not included: our team will contact you to agree the delivery fee for your location before delivery is arranged.";
+
+async function sendOrderConfirmation({ to, customerName, orderId, items, subtotal, discount, deliveryChargedOnline = 0, total }) {
+  const legacyDelivery = Number(deliveryChargedOnline) > 0;
   if (shouldLogInsteadOfSend()) {
-    logDevEmail("Order confirmation", to, [`Order #${orderId}`, ...items.map(i => `${i.qty} × ${i.name}`), `Total paid: ${ghs(total)}`]);
+    logDevEmail("Order confirmation", to, [`Order #${orderId}`, ...items.map(i => `${i.qty} × ${i.name}`), `Total paid: ${ghs(total)}`,
+      legacyDelivery ? `Delivery (included): ${ghs(deliveryChargedOnline)}` : DELIVERY_SEPARATE_TEXT]);
     return;
   }
   const itemRows = items.map(item => `
@@ -126,12 +133,13 @@ async function sendOrderConfirmation({ to, customerName, orderId, items, subtota
       <table style="width:100%; padding-top:16px; font-size:14px; color:#5C4A5E;">
         ${subtotal !== undefined ? `<tr><td style="padding:3px 0;">Subtotal</td><td style="padding:3px 0; text-align:right;">${ghs(subtotal)}</td></tr>` : ""}
         ${discount ? `<tr><td style="padding:3px 0;">Discount</td><td style="padding:3px 0; text-align:right;">−${ghs(discount)}</td></tr>` : ""}
-        ${shipping !== undefined ? `<tr><td style="padding:3px 0;">Shipping</td><td style="padding:3px 0; text-align:right;">${ghs(shipping)}</td></tr>` : ""}
+        ${legacyDelivery ? `<tr><td style="padding:3px 0;">Delivery</td><td style="padding:3px 0; text-align:right;">${ghs(deliveryChargedOnline)}</td></tr>` : ""}
         <tr>
           <td style="font-weight:bold; font-size:16px; color:#2B1B2E; padding-top:8px;">Total paid</td>
           <td style="font-weight:bold; font-size:16px; color:#2B1B2E; padding-top:8px; text-align:right;">${ghs(total)}</td>
         </tr>
       </table>
+      ${legacyDelivery ? "" : `<p style="color:#2B1B2E; background:#FAF6F0; border-left:3px solid #B8935F; padding:12px 14px; margin-top:22px; font-size:14px;">${DELIVERY_SEPARATE_TEXT}</p>`}
       <p style="color:#5C4A5E; margin-top:30px; font-size:13px;">You can track this order anytime from your account under "My Orders."</p>
     </div>
     <div style="background:#FAF6F0; padding:16px; text-align:center; font-size:12px; color:#5C4A5E;">

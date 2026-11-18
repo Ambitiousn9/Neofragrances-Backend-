@@ -1872,6 +1872,9 @@ app.post("/api/addresses", requireAuth, async (req, res) => {
   if (!fullName || !addressLine1 || !city || !country) {
     return res.status(400).json({ error: "Full name, address, city, and country are required." });
   }
+  if (!isValidDeliveryPhone(phone)) {
+    return res.status(400).json({ error: DELIVERY_PHONE_ERROR, code: String(phone ?? "").trim() ? "INVALID_PHONE" : "PHONE_REQUIRED", field: "phone" });
+  }
   try {
     if (isDefault) {
       await pool.query("UPDATE addresses SET is_default = FALSE WHERE user_id = ?", [req.user.id]);
@@ -1879,7 +1882,7 @@ app.post("/api/addresses", requireAuth, async (req, res) => {
     const [result] = await pool.query(
       `INSERT INTO addresses (user_id, label, full_name, phone, address_line1, address_line2, city, region, country, is_default)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [req.user.id, label || "Home", fullName, phone || null, addressLine1, addressLine2 || null, city, region || null, country, !!isDefault]
+      [req.user.id, label || "Home", fullName, String(phone).trim(), addressLine1, addressLine2 || null, city, region || null, country, !!isDefault]
     );
     res.status(201).json({ id: result.insertId });
   } catch (err) {
@@ -1899,6 +1902,18 @@ const passwordChangeLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max:
 const trackOrderLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10 });
 
 const PHONE_PATTERN = /^[+0-9\s-]{7,20}$/;
+
+// Delivery phone: REQUIRED on every delivery address and checked again at payment start
+// (owner decision 2026-11-17). Online payment covers products only, and NeoFragrances calls
+// the customer on this number to agree the delivery fee. Digits, spaces and hyphens, an
+// optional leading "+", and 9–15 digits in total (0505731824, +233 50 573 1824, 505731824).
+const DELIVERY_PHONE_ERROR = "Please provide a valid phone number so our team can contact you to arrange delivery.";
+function isValidDeliveryPhone(value) {
+  const s = String(value ?? "").trim();
+  if (!PHONE_PATTERN.test(s) || s.indexOf("+") > 0) return false;
+  const digits = s.replace(/\D/g, "").length;
+  return digits >= 9 && digits <= 15;
+}
 
 function isPositiveId(value) {
   const n = Number(value);
@@ -2046,7 +2061,7 @@ function validateAddressBody(b) {
   };
   if (!addr.fullName || !addr.addressLine1 || !addr.city || !addr.country) return { error: "Full name, address, city, and country are required." };
   if (addr.fullName.length > 150 || addr.addressLine1.length > 255 || addr.addressLine2.length > 255 || addr.city.length > 100 || addr.region.length > 100 || addr.country.length > 100) return { error: "One of the address fields is too long." };
-  if (addr.phone && !PHONE_PATTERN.test(addr.phone)) return { error: "Please enter a valid phone number." };
+  if (!isValidDeliveryPhone(addr.phone)) return { error: DELIVERY_PHONE_ERROR, code: addr.phone ? "INVALID_PHONE" : "PHONE_REQUIRED", field: "phone" };
   return { addr };
 }
 
@@ -2067,8 +2082,8 @@ app.put("/api/addresses/:id", requireAuth, async (req, res) => {
     if (Number(existing.order_count) > 0) {
       return res.status(409).json({ error: "This address was used for an order, so it's kept as it is for your records. Add a new address instead.", code: "ADDRESS_LOCKED" });
     }
-    const { addr, error } = validateAddressBody(req.body || {});
-    if (error) return res.status(400).json({ error });
+    const { addr, error, code, field } = validateAddressBody(req.body || {});
+    if (error) return res.status(400).json({ error, ...(code ? { code, field } : {}) });
     await pool.query(
       `UPDATE addresses SET label=?, full_name=?, phone=?, address_line1=?, address_line2=?, city=?, region=?, country=?
         WHERE id = ? AND user_id = ?`,
@@ -2558,6 +2573,15 @@ async function verifyWithPaystack(reference) {
   return { kind: "temporary", reason: "unrecognised_status" };
 }
 
+// Payments started before the product-only change (2026-11-17) signed a flat delivery
+// charge into their snapshot (`shipping`, pesewas). New snapshots have none. Returned in
+// cedis so the confirmation page and email describe that payment truthfully; 0 for every
+// new payment. Read-only: it never changes what is verified or charged.
+function legacyDeliveryCharged(snapshot) {
+  const s = Number(snapshot && snapshot.shipping);
+  return Number.isInteger(s) && s > 0 ? toCedis(s) : 0;
+}
+
 function sendPricingError(res, err) {
   if (!(err instanceof PricingError)) return false;
   res.status(err.status).json({ error: err.message, code: err.code, ...err.details });
@@ -2593,13 +2617,25 @@ app.post("/api/payments/initialize", requireAuth, async (req, res) => {
     if (addressId === undefined || addressId === null || addressId === "") {
       return res.status(400).json({ error: "Please add or choose a delivery address.", code: "ADDRESS_REQUIRED" });
     }
-    const [addr] = await pool.query("SELECT id FROM addresses WHERE id = ? AND user_id = ?", [Number(addressId) || 0, req.user.id]);
+    const [addr] = await pool.query("SELECT id, phone FROM addresses WHERE id = ? AND user_id = ?", [Number(addressId) || 0, req.user.id]);
     if (addr.length === 0) {
       return res.status(400).json({ error: "Please choose one of your saved delivery addresses.", code: "INVALID_ADDRESS" });
+    }
+    // The delivery address must carry a valid phone number: the team calls it to agree the
+    // delivery fee. Addresses saved before this rule may have none; refused here, before
+    // pricing or Paystack, whatever the browser sent. The order then references this address,
+    // which locks once used, so the phone the order was placed with is kept.
+    if (!isValidDeliveryPhone(addr[0].phone)) {
+      return res.status(400).json({ error: DELIVERY_PHONE_ERROR, code: "ADDRESS_PHONE_REQUIRED", addressId: addr[0].id });
     }
     const validAddressId = addr[0].id;
 
     const pricing = await priceCart(pool, { items, couponId });
+    // Products only, so a discount can now bring the total to GH₵0.00 (before, the GH₵8 delivery
+    // charge kept every total above zero). Paystack cannot charge nothing, so stop here clearly.
+    if (pricing.total <= 0) {
+      return res.status(400).json({ error: "This order has nothing left to pay online after your discount. Please contact us to complete it.", code: "NOTHING_TO_PAY" });
+    }
     const reference = `NF-${Date.now()}-${req.user.id}-${crypto.randomBytes(4).toString("hex")}`;
 
     // Signed snapshot of exactly what is being charged; verification creates the order from it.
@@ -2612,8 +2648,7 @@ app.post("/api/payments/initialize", requireAuth, async (req, res) => {
       currency: pricing.currency,
       subtotal: pricing.subtotal,
       discount: pricing.discount,
-      shipping: pricing.shipping,
-      total: pricing.total,
+      total: pricing.total,          // products only; no delivery fee is charged online
       lines: pricing.lines.map(l => ({ productId: l.productId, qty: l.qty, offerId: l.offerId, unitPrice: l.unitPrice, name: l.name })),
     };
     const { payload, sig } = signSnapshot(snapshot);
@@ -2745,7 +2780,7 @@ async function settlePayment(reference, { requireUserId = null } = {}) {
 
     const [existing] = await connection.query("SELECT id, total FROM orders WHERE payment_reference = ?", [reference]);
     if (existing.length > 0) {
-      return { outcome: "already_processed", orderId: existing[0].id, total: Number(existing[0].total) };
+      return { outcome: "already_processed", orderId: existing[0].id, total: Number(existing[0].total), deliveryChargedOnline: legacyDeliveryCharged(snapshot) };
     }
 
     // 4. Create the order from the snapshot. Stock is only decremented if enough remains.
@@ -2820,7 +2855,8 @@ async function settlePayment(reference, { requireUserId = null } = {}) {
           items: snapshot.lines.map(l => ({ name: l.name, qty: l.qty, price: toCedis(l.unitPrice) })),
           subtotal: toCedis(snapshot.subtotal),
           discount: toCedis(snapshot.discount),
-          shipping: toCedis(snapshot.shipping),
+          // Only a payment started before the product-only change carries a delivery charge.
+          deliveryChargedOnline: legacyDeliveryCharged(snapshot),
           total: toCedis(snapshot.total),
         });
       }
@@ -2828,7 +2864,7 @@ async function settlePayment(reference, { requireUserId = null } = {}) {
       console.error("Order confirmation email failed to send:", emailErr);
     }
 
-    return { outcome: "created", orderId, total: toCedis(snapshot.total) };
+    return { outcome: "created", orderId, total: toCedis(snapshot.total), deliveryChargedOnline: legacyDeliveryCharged(snapshot) };
   } catch (err) {
     if (err instanceof PricingError && (err.code === "PAID_OUT_OF_STOCK" || err.code === "PAID_PRODUCT_UNAVAILABLE")) {
       console.error("PAID BUT NOT FULFILLABLE — needs manual resolution:", reference, err.code, err.details);
@@ -2925,9 +2961,9 @@ app.get("/api/payments/verify/:reference", requireAuthAllowDisabled, async (req,
   const result = await settleAndRecord(reference, { requireUserId: req.user.id, source: "callback" });
   switch (result.outcome) {
     case "created":
-      return res.status(201).json({ orderId: result.orderId, total: result.total });
+      return res.status(201).json({ orderId: result.orderId, total: result.total, deliveryChargedOnline: result.deliveryChargedOnline });
     case "already_processed":
-      return res.json({ orderId: result.orderId, total: result.total, alreadyProcessed: true });
+      return res.json({ orderId: result.orderId, total: result.total, deliveryChargedOnline: result.deliveryChargedOnline, alreadyProcessed: true });
     case "rejected":
       return res.status(result.status).json({ error: result.error, code: result.code, ...(result.details || {}) });
     case "out_of_stock":

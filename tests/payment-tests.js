@@ -210,7 +210,8 @@ const MAX_FIXTURE_STOCK = MAX_QTY_PER_LINE - OVER_STOCK_PROBE; // 47
     const mkUser = async email => { const r = await q("INSERT INTO users (full_name, email, password_hash, role, email_verified_at) VALUES ('Pay Test', ?, 'x', 'customer', NOW())", [email]); fx.users.push(r.insertId); return r.insertId; };
     const u1 = await mkUser(`nf-paytest-${Date.now()}@example.invalid`);
     const u2 = await mkUser(`nf-paytest2-${Date.now()}@example.invalid`);
-    const mkAddr = async uid => { const r = await q("INSERT INTO addresses (user_id, full_name, address_line1, city, country) VALUES (?, 'Pay Test', '1 Test St', 'Accra', 'Ghana')", [uid]); fx.addresses.push(r.insertId); return r.insertId; };
+    // Delivery addresses carry a phone (required since 2026-11-17); a phoneless one is added below on purpose.
+    const mkAddr = async uid => { const r = await q("INSERT INTO addresses (user_id, full_name, phone, address_line1, city, country) VALUES (?, 'Pay Test', '0244000001', '1 Test St', 'Accra', 'Ghana')", [uid]); fx.addresses.push(r.insertId); return r.insertId; };
     const addr1 = await mkAddr(u1), addr2 = await mkAddr(u2);
     const mkCoupon = async (code, pct, amt, expiresSql, limit, used) => { const r = await q(`INSERT INTO coupons (code, discount_percent, discount_amount, expires_at, usage_limit, times_used) VALUES (?, ?, ?, ${expiresSql}, ?, ?)`, [code, pct, amt, limit, used]); fx.coupons.push(r.insertId); return r.insertId; };
     const tag = crypto.randomBytes(3).toString("hex").toUpperCase();
@@ -235,9 +236,10 @@ const MAX_FIXTURE_STOCK = MAX_QTY_PER_LINE - OVER_STOCK_PROBE; // 47
 
     /* ---------- quote: validation ---------- */
     let r = await call("POST", "/api/cart/quote", { body: { items: [{ productId: A.id, qty: 2 }] } });
-    check("quote: regular price from DB", r.status === 200 && pes(r.data.subtotal) === pes(A.price) * 2 && r.data.shipping === 8 && pes(r.data.total) === pes(A.price) * 2 + 800, JSON.stringify(r.data && { subtotal: r.data.subtotal, shipping: r.data.shipping, total: r.data.total }));
+    // Product-only payments (owner policy 2026-11-17): total = products only; no delivery fee is added.
+    check("quote: regular price from DB; total is the products only (no delivery fee, no shipping field)", r.status === 200 && pes(r.data.subtotal) === pes(A.price) * 2 && pes(r.data.total) === pes(A.price) * 2 && !("shipping" in r.data), JSON.stringify(r.data && { subtotal: r.data.subtotal, shipping: r.data.shipping, total: r.data.total }));
     r = await call("POST", "/api/cart/quote", { body: { items: [{ productId: A.id, qty: 1, offerId: oLive, price: 0.01, unitPrice: 0.01 }], total: 0.01 } });
-    check("quote: live offer price applied, client price ignored", r.status === 200 && r.data.lines[0].unitPrice === saleA && pes(r.data.total) === pes(saleA) + 800, `unit ${r.data?.lines?.[0]?.unitPrice}`);
+    check("quote: live offer price applied, client price ignored", r.status === 200 && r.data.lines[0].unitPrice === saleA && pes(r.data.total) === pes(saleA), `unit ${r.data?.lines?.[0]?.unitPrice}`);
     for (const [label, offerId] of [["expired", oExpired], ["not started", oFuture], ["disabled", oDisabled]]) {
       r = await call("POST", "/api/cart/quote", { body: { items: [{ productId: B.id, qty: 1, offerId }] } });
       check(`quote: ${label} offer rejected`, r.status === 409 && r.data.code === "OFFER_UNAVAILABLE", `${r.status} ${r.data?.code}`);
@@ -261,7 +263,7 @@ const MAX_FIXTURE_STOCK = MAX_QTY_PER_LINE - OVER_STOCK_PROBE; // 47
     r = await call("POST", "/api/cart/quote", { body: { items: [{ productId: A.id, qty: 1 }], couponId: cExpired } }); check("quote: expired coupon rejected", r.status === 400 && r.data.code === "COUPON_EXPIRED");
     r = await call("POST", "/api/cart/quote", { body: { items: [{ productId: A.id, qty: 1 }], couponId: cUsedUp } }); check("quote: used-up coupon rejected", r.status === 400 && r.data.code === "COUPON_USED_UP");
     r = await call("POST", "/api/cart/quote", { body: { items: [{ productId: A.id, qty: 1 }], couponId: cBig } });
-    check("quote: fixed discount capped at subtotal (shipping still charged)", r.status === 200 && pes(r.data.discount) === pes(A.price) && r.data.total === 8, `total ${r.data?.total}`);
+    check("quote: fixed discount capped at subtotal (total GH₵0.00 — no delivery fee added)", r.status === 200 && pes(r.data.discount) === pes(A.price) && r.data.total === 0, `total ${r.data?.total}`);
 
     /* ---------- initialize ---------- */
     r = await call("POST", "/api/payments/initialize", { body: { items: [{ productId: A.id, qty: 1 }] } });
@@ -280,7 +282,7 @@ const MAX_FIXTURE_STOCK = MAX_QTY_PER_LINE - OVER_STOCK_PROBE; // 47
       check(`initialize: ${label} address rejected (INVALID_ADDRESS, Paystack not called)`, r.status === 400 && r.data.code === "INVALID_ADDRESS" && txs.size === initsBefore, `${r.status} ${r.data?.code}`);
     }
     r = await call("POST", "/api/payments/initialize", { token: t1, body: { items: [{ productId: A.id, qty: 2, offerId: oLive, price: 0.01 }, { productId: B.id, qty: 1 }], addressId: addr1, couponId: cPct, total: 1 } });
-    const expectedSub = pes(saleA) * 2 + pes(B.price), expectedDisc = Math.round(expectedSub * 0.1), expectedTotal = expectedSub - expectedDisc + 800;
+    const expectedSub = pes(saleA) * 2 + pes(B.price), expectedDisc = Math.round(expectedSub * 0.1), expectedTotal = expectedSub - expectedDisc;
     check("initialize: Paystack charged the server-calculated amount (pesewas)", r.status === 200 && lastInit.amount === expectedTotal && Number.isInteger(lastInit.amount), `charged ${lastInit?.amount} expected ${expectedTotal}`);
     check("initialize: currency GHS + signed metadata", lastInit.currency === "GHS" && typeof lastInit.metadata.nf_order === "string" && /^[a-f0-9]{64}$/.test(lastInit.metadata.nf_sig));
     check("initialize: no price data trusted from client", !JSON.parse(lastInit.metadata.nf_order).lines.some(l => l.unitPrice === 1));
@@ -298,7 +300,7 @@ const MAX_FIXTURE_STOCK = MAX_QTY_PER_LINE - OVER_STOCK_PROBE; // 47
     const [v1, v2] = await Promise.all([call("GET", `/api/payments/verify/${ref1}`, { token: t1 }), call("GET", `/api/payments/verify/${ref1}`, { token: t1 })]);
     const orders1 = await q("SELECT id, total, status, address_id, coupon_id FROM orders WHERE payment_reference=?", [ref1]);
     check("verify: concurrent double verify creates ONE order", orders1.length === 1 && [v1.status, v2.status].sort().join(",") === "200,201", `${v1.status}/${v2.status}, orders=${orders1.length}`);
-    check("verify: stored total = amount paid (incl. shipping)", pes(orders1[0]?.total) === expectedTotal && orders1[0].status === "Processing", `total ${orders1[0]?.total}`);
+    check("verify: stored total = amount paid (products only)", pes(orders1[0]?.total) === expectedTotal && orders1[0].status === "Processing", `total ${orders1[0]?.total}`);
     check("verify: address + coupon recorded", orders1[0]?.address_id === addr1 && orders1[0]?.coupon_id === cPct);
     const items1 = await q("SELECT product_id, quantity, price_at_purchase FROM order_items WHERE order_id=? ORDER BY product_id", [orders1[0]?.id]);
     check("verify: items priced at sale/regular price", items1.some(i => i.product_id === A.id && pes(i.price_at_purchase) === pes(saleA) && i.quantity === 2) && items1.some(i => i.product_id === B.id && pes(i.price_at_purchase) === pes(B.price)));
@@ -337,7 +339,90 @@ const MAX_FIXTURE_STOCK = MAX_QTY_PER_LINE - OVER_STOCK_PROBE; // 47
     await q("UPDATE offers SET end_at = NOW() - INTERVAL 1 MINUTE WHERE id=?", [oLive]);
     r = await call("GET", `/api/payments/verify/${ref}`, { token: t1 });
     const o2 = (await q("SELECT total FROM orders WHERE payment_reference=?", [ref]))[0];
-    check("verify: offer ending after payment still honours the price paid", r.status === 201 && pes(o2?.total) === pes(saleA) + 800, `total ${o2?.total}`);
+    check("verify: offer ending after payment still honours the price paid", r.status === 201 && pes(o2?.total) === pes(saleA), `total ${o2?.total}`);
+
+    /* ---------- product-only payments (owner policy 2026-11-17) ---------- */
+    // A GH₵300 product (a live offer at exactly GH₵300 on product A) must cost exactly GH₵300 online.
+    const o300 = await mkOffer(A.id, 300, "NOW() - INTERVAL 1 HOUR", "NOW() + INTERVAL 1 DAY", 1);
+    r = await call("POST", "/api/cart/quote", { body: { items: [{ productId: A.id, qty: 1, offerId: o300 }] } });
+    check("product-only: a GH₵300 product quotes exactly GH₵300 (subtotal = total, nothing added)", r.status === 200 && r.data.subtotal === 300 && r.data.total === 300 && r.data.discount === 0 && !("shipping" in r.data), JSON.stringify(r.data && { subtotal: r.data.subtotal, total: r.data.total, shipping: r.data.shipping }));
+    // Delivery address must not change the online amount: Accra, University of Ghana (Legon), and outside Accra.
+    const mkAddrAt = async (line1, city, region) => { const x = await q("INSERT INTO addresses (user_id, full_name, phone, address_line1, city, region, country) VALUES (?, 'Pay Test', '0244000002', ?, ?, ?, 'Ghana')", [u1, line1, city, region]); fx.addresses.push(x.insertId); return x.insertId; };
+    const addrLegon = await mkAddrAt("Commonwealth Hall, University of Ghana", "Legon", "Greater Accra");
+    const addrKumasi = await mkAddrAt("12 Adum Road", "Kumasi", "Ashanti");
+    const charged = {};
+    for (const [label, addressId] of [["Accra", addr1], ["University of Ghana, Legon", addrLegon], ["Kumasi", addrKumasi]]) {
+      r = await call("POST", "/api/payments/initialize", { token: t1, body: { items: [{ productId: A.id, qty: 1, offerId: o300 }], addressId } });
+      charged[label] = { status: r.status, amount: r.status === 200 ? lastInit.amount : null, snapTotal: r.status === 200 ? JSON.parse(lastInit.metadata.nf_order).total : null,
+        snapShipping: r.status === 200 ? JSON.parse(lastInit.metadata.nf_order).shipping : "n/a", quoteTotal: r.data?.quote?.total, ref: r.data?.reference };
+    }
+    check("product-only: Paystack is asked for exactly 30000 pesewas (GH₵300) whatever the delivery address — Accra, Legon or Kumasi",
+      Object.values(charged).every(c => c.status === 200 && c.amount === 30000 && c.snapTotal === 30000), JSON.stringify(charged));
+    check("product-only: no delivery fee (GH₵8, Legon or otherwise) is signed into the payment snapshot", Object.values(charged).every(c => c.snapShipping === undefined), JSON.stringify(charged));
+    // A browser that sends its own delivery fee, shipping or total is ignored.
+    r = await call("POST", "/api/payments/initialize", { token: t1, body: { items: [{ productId: A.id, qty: 1, offerId: o300, price: 1 }], addressId: addrLegon, shipping: 8, deliveryFee: 8, total: 308, amount: 100 } });
+    check("product-only: client-sent shipping / deliveryFee / total / amount are ignored (still 30000 pesewas)", r.status === 200 && lastInit.amount === 30000 && JSON.parse(lastInit.metadata.nf_order).total === 30000, `${r.status} ${lastInit?.amount}`);
+    // Verification of the Legon payment: order total GH₵300, and the response says no delivery was charged online.
+    const refLegon = charged["University of Ghana, Legon"].ref;
+    r = await call("GET", `/api/payments/verify/${refLegon}`, { token: t1 });
+    const oLegon = (await q("SELECT total, status, address_id FROM orders WHERE payment_reference=?", [refLegon]))[0];
+    check("product-only: verify creates the order at exactly GH₵300 (status Processing, not delivered)", r.status === 201 && r.data.total === 300 && pes(oLegon?.total) === 30000 && oLegon?.status === "Processing" && oLegon?.address_id === addrLegon, JSON.stringify({ status: r.status, data: r.data, order: oLegon }));
+    check("product-only: verify reports deliveryChargedOnline = 0 for a new payment", r.data.deliveryChargedOnline === 0, JSON.stringify(r.data));
+    // Paying GH₵308 (the old amount) for a GH₵300 product is still an amount mismatch: verification stays exact.
+    const refKumasi = charged["Kumasi"].ref;
+    overrides.set(refKumasi, { amount: 30800 });
+    r = await call("GET", `/api/payments/verify/${refKumasi}`, { token: t1 });
+    check("product-only: a GH₵308 charge (old fee added) for a GH₵300 order is rejected as AMOUNT_MISMATCH, no order", r.status === 400 && r.data.code === "AMOUNT_MISMATCH" && (await q("SELECT id FROM orders WHERE payment_reference=?", [refKumasi])).length === 0, `${r.status} ${r.data?.code}`);
+    overrides.delete(refKumasi);
+    // A discount that covers the whole price leaves nothing to pay online: refused before Paystack.
+    { const initsBefore = txs.size;
+      r = await call("POST", "/api/payments/initialize", { token: t1, body: { items: [{ productId: A.id, qty: 1 }], addressId: addr1, couponId: cBig } });
+      check("product-only: GH₵0.00 total refused (NOTHING_TO_PAY), Paystack not called", r.status === 400 && r.data.code === "NOTHING_TO_PAY" && txs.size === initsBefore, `${r.status} ${r.data?.code}`); }
+
+    /* ---------- delivery phone required (owner decision 2026-11-17) ---------- */
+    const PHONE_MSG = "Please provide a valid phone number so our team can contact you to arrange delivery.";
+    const addrBody = extra => ({ fullName: "Phone Test", addressLine1: "3 Phone Rd", city: "Accra", country: "Ghana", ...extra });
+    // Address API: no phone / invalid phone refused; valid accepted (stored trimmed).
+    for (const [label, phone, code] of [["missing", undefined, "PHONE_REQUIRED"], ["empty", "", "PHONE_REQUIRED"], ["blank", "   ", "PHONE_REQUIRED"], ["too short", "12345", "INVALID_PHONE"], ["only dashes", "--------", "INVALID_PHONE"], ["letters", "abc1234567", "INVALID_PHONE"], ["'+' inside", "0241+234567", "INVALID_PHONE"]]) {
+      const before = (await q("SELECT COUNT(*) n FROM addresses WHERE user_id=?", [u1]))[0].n;
+      r = await call("POST", "/api/addresses", { token: t1, body: addrBody(phone === undefined ? {} : { phone }) });
+      const after = (await q("SELECT COUNT(*) n FROM addresses WHERE user_id=?", [u1]))[0].n;
+      check(`phone: POST /api/addresses with ${label} phone → 400 ${code}, nothing saved`, r.status === 400 && r.data.code === code && r.data.field === "phone" && r.data.error === PHONE_MSG && after === before, `${r.status} ${r.data?.code}`);
+    }
+    r = await call("POST", "/api/addresses", { token: t1, body: addrBody({ phone: "  +233 24 400 0003  " }) });
+    const phoneAddr = r.data?.id; if (phoneAddr) fx.addresses.push(phoneAddr);
+    check("phone: POST /api/addresses with a valid phone → 201, stored trimmed, owned by the caller", r.status === 201 && (await q("SELECT phone, user_id FROM addresses WHERE id=?", [phoneAddr]))[0]?.phone === "+233 24 400 0003" && (await q("SELECT user_id FROM addresses WHERE id=?", [phoneAddr]))[0]?.user_id === u1, `${r.status}`);
+    // A saved address from before the rule, with no phone (and one with an invalid phone).
+    const legacyNoPhone = (await q("INSERT INTO addresses (user_id, full_name, address_line1, city, country) VALUES (?, 'Legacy', '4 Old Rd', 'Accra', 'Ghana')", [u1])).insertId; fx.addresses.push(legacyNoPhone);
+    const legacyBadPhone = (await q("INSERT INTO addresses (user_id, full_name, phone, address_line1, city, country) VALUES (?, 'Legacy', '1234567', '5 Old Rd', 'Accra', 'Ghana')", [u1])).insertId; fx.addresses.push(legacyBadPhone);
+    for (const [label, addressId] of [["no phone", legacyNoPhone], ["an invalid phone", legacyBadPhone]]) {
+      const initsBefore = txs.size;
+      r = await call("POST", "/api/payments/initialize", { token: t1, body: { items: [{ productId: A.id, qty: 1, offerId: o300 }], addressId, phone: "0244999999", deliveryPhone: "0244999999" } });
+      check(`phone: payment refused for a saved address with ${label} (ADDRESS_PHONE_REQUIRED), a phone in the request body does not bypass it, Paystack not called`,
+        r.status === 400 && r.data.code === "ADDRESS_PHONE_REQUIRED" && r.data.addressId === addressId && r.data.error === PHONE_MSG && txs.size === initsBefore, `${r.status} ${r.data?.code}`);
+    }
+    // Updating the customer's own unlocked address: empty phone refused, valid phone saved; another customer's → 404, untouched.
+    r = await call("PUT", `/api/addresses/${legacyNoPhone}`, { token: t1, body: addrBody({ phone: "" }) });
+    check("phone: PUT own address with no phone → 400 PHONE_REQUIRED", r.status === 400 && r.data.code === "PHONE_REQUIRED" && (await q("SELECT phone FROM addresses WHERE id=?", [legacyNoPhone]))[0].phone === null, `${r.status} ${r.data?.code}`);
+    r = await call("PUT", `/api/addresses/${legacyNoPhone}`, { token: t2, body: addrBody({ phone: "0244000009" }) });
+    check("phone: PUT another customer's address → 404, phone not added", r.status === 404 && (await q("SELECT phone, user_id FROM addresses WHERE id=?", [legacyNoPhone]))[0].phone === null, `${r.status}`);
+    r = await call("PUT", `/api/addresses/${legacyNoPhone}`, { token: t1, body: { fullName: "Legacy", addressLine1: "4 Old Rd", city: "Accra", country: "Ghana", phone: "0244000004" } });
+    const fixed = (await q("SELECT phone, user_id, address_line1 FROM addresses WHERE id=?", [legacyNoPhone]))[0];
+    check("phone: PUT own address with a valid phone → 200, phone saved, same owner and details", r.status === 200 && fixed.phone === "0244000004" && fixed.user_id === u1 && fixed.address_line1 === "4 Old Rd", JSON.stringify(fixed));
+    // Now payment proceeds, product-only amount unchanged, and the order references the address with that phone.
+    r = await call("POST", "/api/payments/initialize", { token: t1, body: { items: [{ productId: A.id, qty: 1, offerId: o300 }], addressId: legacyNoPhone } });
+    const refPhone = r.data?.reference;
+    check("phone: after the phone is added, payment starts for exactly 30000 pesewas (product-only amount unchanged)", r.status === 200 && lastInit.amount === 30000, `${r.status} ${lastInit?.amount}`);
+    r = await call("GET", `/api/payments/verify/${refPhone}`, { token: t1 });
+    const oPhone = (await q("SELECT o.id, o.total, a.phone FROM orders o JOIN addresses a ON a.id = o.address_id WHERE o.payment_reference=?", [refPhone]))[0];
+    check("phone: the order references the delivery address carrying the validated phone", r.status === 201 && oPhone?.phone === "0244000004" && pes(oPhone.total) === 30000, JSON.stringify(oPhone));
+    // That address is now locked by the order: it can't be edited (history kept), so checkout saves a copy instead.
+    r = await call("PUT", `/api/addresses/${legacyNoPhone}`, { token: t1, body: { fullName: "Legacy", addressLine1: "4 Old Rd", city: "Accra", country: "Ghana", phone: "0244000005" } });
+    check("phone: the ordered address is locked (409 ADDRESS_LOCKED), its phone stays as ordered", r.status === 409 && r.data.code === "ADDRESS_LOCKED" && (await q("SELECT phone FROM addresses WHERE id=?", [legacyNoPhone]))[0].phone === "0244000004", `${r.status} ${r.data?.code}`);
+    // Admin order details show that delivery phone.
+    const adminId = (await q("INSERT INTO users (full_name, email, password_hash, role, email_verified_at) VALUES ('Pay Test Admin', ?, 'x', 'admin', NOW())", [`nf-paytest-admin-${Date.now()}@example.invalid`])).insertId; fx.users.push(adminId);
+    r = await call("GET", `/api/admin/orders/${oPhone?.id}`, { token: jwt.sign({ id: adminId, role: "admin" }, TEST_SECRET) });
+    check("phone: admin order details return the order's delivery phone", r.status === 200 && r.data.delivery_phone === "0244000004" && r.data.id === oPhone?.id, `${r.status} ${r.data?.delivery_phone}`);
 
     /* ---------- Paystack webhook ---------- */
     // Signed the way Paystack signs: HMAC-SHA512 over the raw body bytes, keyed on the

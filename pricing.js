@@ -5,11 +5,17 @@
 // never used. The same function prices the cart preview (/api/cart/quote) and
 // Paystack initialization; payment verification then checks Paystack's charged
 // amount against the signed snapshot produced here.
+//
+// Product-only payments (owner policy, 2026-11-17): the website charges for the
+// products only. No delivery fee is calculated, added or collected online;
+// NeoFragrances agrees the delivery fee with each customer after the order is
+// received and settles it separately. (The former flat GH₵8.00 delivery charge
+// was removed; payments started before the change still carry it in their
+// signed snapshot, and verification honours exactly what was signed.)
 
 const crypto = require("crypto");
 
 const CURRENCY = "GHS";
-const SHIPPING_FLAT_PESEWAS = 800;   // GH₵8.00 flat shipping (existing business rule)
 const MAX_CART_LINES = 50;
 const MAX_QTY_PER_LINE = 50;
 
@@ -89,7 +95,8 @@ async function loadCoupon(db, { couponId, couponCode }) {
  *
  * Returns amounts in pesewas:
  * { currency, lines: [{ productId, name, qty, offerId, unitPrice, regularUnitPrice, lineTotal }],
- *   subtotal, discount, shipping, total, coupon: { id, code } | null }
+ *   subtotal, discount, total, coupon: { id, code } | null }
+ * where total = subtotal − discount: the products only, never a delivery fee.
  */
 async function priceCart(db, { items, couponId = null, couponCode = null }) {
   const lines = normalizeItems(items);
@@ -160,15 +167,14 @@ async function priceCart(db, { items, couponId = null, couponCode = null }) {
     discount = Math.max(0, Math.min(discount, subtotal));
   }
 
-  const shipping = subtotal > 0 ? SHIPPING_FLAT_PESEWAS : 0;
-  const total = subtotal - discount + shipping;
+  // Products only: delivery is agreed with the customer separately, after the order.
+  const total = subtotal - discount;
 
   return {
     currency: CURRENCY,
     lines: priced,
     subtotal,
     discount,
-    shipping,
     total,
     coupon: coupon ? { id: Number(coupon.id), code: coupon.code } : null,
   };
@@ -208,13 +214,12 @@ function quoteForClient(pricing) {
     })),
     subtotal: toCedis(pricing.subtotal),
     discount: toCedis(pricing.discount),
-    shipping: toCedis(pricing.shipping),
     total: toCedis(pricing.total),
     coupon: pricing.coupon,
   };
 }
 
 module.exports = {
-  CURRENCY, SHIPPING_FLAT_PESEWAS, PricingError,
+  CURRENCY, PricingError,
   toPesewas, toCedis, hasAtMost2dp, priceCart, signSnapshot, readSignedSnapshot, quoteForClient,
 };

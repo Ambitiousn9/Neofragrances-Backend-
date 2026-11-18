@@ -618,7 +618,8 @@ const MAX_FIXTURE_STOCK = MAX_QTY_PER_LINE - OVER_STOCK_PROBE; // 47
     await waitFor(`document.getElementById("summary-total").textContent.includes("GH₵")`);
     check("logged out: sign-in prompt in delivery step", await ev(`!!document.querySelector(".nf-signin-prompt")`));
     check("logged out: pay button asks to log in", /Log in/.test(await ev(`document.getElementById("checkout-btn-label").textContent`)));
-    check("logged out: server total shown", await ev(`document.getElementById("summary-total").textContent`) === `GH₵${(Number(A.price) + 8).toFixed(2)}`, await ev(`document.getElementById("summary-total").textContent`));
+    check("logged out: summary says delivery is agreed after the order (no Shipping/Free row)", await ev(`document.getElementById("summary-delivery")?.textContent`) === "Agreed with you after your order" && !(await ev(`/Shipping|Free/.test(document.getElementById("totals").textContent)`)), await ev(`document.getElementById("totals").textContent`));
+    check("logged out: server total shown (products only)", await ev(`document.getElementById("summary-total").textContent`) === `GH₵${Number(A.price).toFixed(2)}`, await ev(`document.getElementById("summary-total").textContent`));
 
     /* 2. Low stock issue */
     await setStorage([{ id: A.id, qty: A.stock_qty + 3, offerId: null }]);
@@ -641,14 +642,33 @@ const MAX_FIXTURE_STOCK = MAX_QTY_PER_LINE - OVER_STOCK_PROBE; // 47
     await ev(`(()=>{const s=(i,v)=>{document.getElementById(i).value=v}; s("addr-name","E2E Shopper"); s("addr-line1","12 Test Avenue"); s("addr-city","Accra"); s("addr-phone","0200000000"); document.getElementById("save-address-btn").click(); return true;})()`);
     await waitFor(`!!document.querySelector(".nf-address.is-selected")`);
     check("address saved + selected", await ev(`!!document.querySelector(".nf-address.is-selected")`));
+    // A saved address from before phones were required (2026-11-17), set as default: payment must be
+    // blocked and the customer asked for a phone, which is then saved on THEIR address (unlocked → in place).
+    const legacyAddr = (await qRaw("INSERT INTO addresses (user_id, label, full_name, address_line1, city, country, is_default) VALUES (?, 'Old', 'E2E Shopper', '3 Legacy Close', 'Accra', 'Ghana', 0)", [u])).insertId;
+    await qRaw("UPDATE addresses SET is_default = (id = ?) WHERE user_id = ?", [legacyAddr, u]);
+    await go(`${FRONT}/cart.html`);
+    await waitFor(`!!document.getElementById("phone-fix-form")`);
+    check("saved address without a phone: flagged, phone form shown, Pay blocked with the reason",
+      await ev(`!!document.getElementById("phone-fix-form") && /No phone number/.test(document.querySelector(".nf-address.is-selected")?.textContent || "") && document.getElementById("checkout-btn").disabled && /phone number/i.test(document.getElementById("pay-hint").textContent)`),
+      await ev(`document.getElementById("pay-hint").textContent`));
+    await ev(`document.getElementById("fix-phone").value = "123"; document.getElementById("fix-phone-btn").click(); true`); await sleep(400);
+    check("phone form: invalid number refused with the delivery-phone message, nothing saved",
+      await ev(`document.getElementById("fix-phone").getAttribute("aria-invalid") === "true" && /contact you to arrange delivery/.test(document.getElementById("fix-phone-error").textContent)`) && (await q("SELECT phone FROM addresses WHERE id=?", [legacyAddr]))[0].phone === null);
+    await ev(`document.getElementById("fix-phone").value = "0244 777 888"; document.getElementById("fix-phone-btn").click(); true`);
+    await waitFor(`!document.getElementById("phone-fix-form") && !!document.querySelector(".nf-address.is-selected .nf-address-phone")`);
+    const fixedAddr = (await q("SELECT phone, user_id FROM addresses WHERE id=?", [legacyAddr]))[0];
+    check("phone form: phone saved on the customer's own address, form gone, Pay unblocked",
+      fixedAddr?.phone === "0244 777 888" && fixedAddr?.user_id === u && !(await ev(`!!document.getElementById("phone-fix-form")`)) && !(await ev(`/phone number/i.test(document.getElementById("pay-hint").textContent)`)),
+      JSON.stringify(fixedAddr));
     await ev(`document.getElementById("promo").open = true; document.getElementById("coupon-input").value = "nopecode"; document.getElementById("apply-coupon-btn").click(); true`);
     await waitFor(`document.getElementById("coupon-msg").textContent.length > 0`);
     check("invalid promo code shows error", /not valid/i.test(await ev(`document.getElementById("coupon-msg").textContent`)), await ev(`document.getElementById("coupon-msg").textContent`));
     await ev(`document.getElementById("coupon-input").value = "${code.toLowerCase()}"; document.getElementById("apply-coupon-btn").click(); true`);
     await waitFor(`!document.getElementById("summary-discount-row").hidden`);
-    const expDisc = Math.round(expSub * 0.1), expTotal = expSub - expDisc + 800;
+    const expDisc = Math.round(expSub * 0.1), expTotal = expSub - expDisc;   // products only: no delivery fee online
     check("promo applied (case-insensitive), discount from server", await ev(`document.getElementById("summary-discount").textContent`) === `−GH₵${(expDisc / 100).toFixed(2)}`, await ev(`document.getElementById("summary-discount").textContent`));
     check("pay button shows exact server total", await ev(`document.getElementById("checkout-btn-label").textContent`) === `Pay GH₵${(expTotal / 100).toFixed(2)}` && !(await ev(`document.getElementById("checkout-btn").disabled`)), await ev(`document.getElementById("checkout-btn-label").textContent`));
+    check("checkout: Delivery Information notice visible before paying (owner-approved wording)", await ev(`(n => !!n && n.getBoundingClientRect().height > 0 && n.textContent.includes("Payment on this website covers the cost of your selected products only. Delivery charges are not included in your order payment.") && n.textContent.includes("After your order is received, our team will contact you to discuss and agree on the delivery fee based on your location before delivery is arranged."))(document.getElementById("delivery-notice"))`));
     check("steps bar: payment step current", await ev(`document.querySelector("#steps-bar [aria-current=step]")?.dataset.step`) === "payment");
     await shot("cart-desktop.jpg");
     await viewport(390, 844); await sleep(600);
@@ -664,10 +684,13 @@ const MAX_FIXTURE_STOCK = MAX_QTY_PER_LINE - OVER_STOCK_PROBE; // 47
     const paidTx = [...txs.values()].pop();
     check("Paystack initialized with server total", paidTx && paidTx.amount === expTotal, `${paidTx?.amount} vs ${expTotal}`);
     check("callback: success state", (await ev(`document.querySelector(".nf-result-card h1")?.textContent`) || "").includes("confirmed"), await ev(`document.querySelector(".nf-result-card h1")?.textContent`));
+    check("callback: says the product payment was received and delivery will be agreed separately", /product payment has been received/i.test(await ev(`document.querySelector(".nf-result-card")?.textContent`) || "") && /delivery fee was not included in this payment/i.test(await ev(`document.querySelector(".nf-result-card")?.textContent`) || ""));
     check("callback: total paid in GH₵", (await ev(`document.querySelector(".nf-result-facts")?.textContent`) || "").includes(`GH₵${(expTotal / 100).toFixed(2)}`));
     check("cart cleared after success", await ev(`localStorage.getItem("neofragrances_cart") === null && document.querySelector(".cart-count").textContent === "0"`));
     const ord = (await q("SELECT total, status FROM orders WHERE payment_reference=?", [paidTx.reference]))[0];
     check("DB order: total = amount charged", ord && Math.round(Number(ord.total) * 100) === expTotal && ord.status === "Processing", `${ord?.total}`);
+    const ordAddr = (await q("SELECT a.id, a.phone FROM orders o JOIN addresses a ON a.id = o.address_id WHERE o.payment_reference = ?", [paidTx.reference]))[0];
+    check("DB order: references the delivery address with the phone the customer gave", ordAddr?.id === legacyAddr && ordAddr?.phone === "0244 777 888", JSON.stringify(ordAddr));
     await shot("callback-success.jpg");
     await go(`${FRONT}/payment-callback.html?reference=${paidTx.reference}`);
     check("callback reload is idempotent (same order, still success)", (await ev(`document.querySelector(".nf-result-card")?.textContent`) || "").includes("confirmed") && (await q("SELECT COUNT(*) n FROM orders WHERE payment_reference=?", [paidTx.reference]))[0].n === 1);
