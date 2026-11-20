@@ -741,10 +741,23 @@ Dependencies & risks / Next action.
 - Required: every image used is licensed for this site.
 - Exists: guide images have Unsplash-licence evidence (`images/guide/CREDITS.md`).
   `images/hero/hero-banner.jpg` is owner-supplied, shows other brands' bottles and has no licence record.
-- Remains: owner confirmation for the hero image and the product photos.
-- Evidence: 2026-10-13 notes; `CREDITS.md`.
-- Dependencies & risks: legal exposure.
-- Next action: owner confirmation.
+  **Source unknown — licence unverified (recorded 2026-11-20):** four editorial photographs added in frontend
+  commit `04d988c` (2026-11-18): `images/about/about-cinnamon.jpg`, `images/about/about-saffron.jpg`
+  (`about.html`), `images/guide/guide-vanilla.jpg` and `images/guide/guide-lavender.jpg` (`learn.html`).
+  The owner downloaded them from websites that were not recorded; the URLs, website names and download
+  history are no longer available. Their source, creator and licence are unknown. Permission for commercial
+  use, modification or redistribution has **not** been established. They are documented as such in
+  `images/about/CREDITS.md` and `images/guide/CREDITS.md`, which claim no source or licence for them.
+  Both `rebuild` repositories are **public**, so pushing `04d988c` republishes these files.
+- Remains: owner confirmation for the hero image and the product photos. For the four photographs: recover
+  the original source and licence, or replace them, **before launch**. **Unresolved risk:** public
+  redistribution of images with unknown licences (decision D17). Recording the unknown provenance does not
+  grant permission to use or redistribute them.
+- Evidence: 2026-10-13 notes; `CREDITS.md`; final readiness audit 2026-11-20 (no `CREDITS.md` row and no
+  EXIF / XMP / C2PA metadata in the four files).
+- Dependencies & risks: legal exposure; public redistribution of the four unverified photographs.
+- Next action: owner confirmation; owner to recover the four photographs' sources and licences or choose
+  replacements; owner decision D17.
 
 **P3.8 — Shop by Scent Family** · *COMPLETE (Local)*
 - Required: four primary families (floral, amber, fresh, woody), admin-controlled classification, an honest
@@ -1375,6 +1388,7 @@ Dependencies & risks / Next action.
 | D15 | ~~Scrolling reviews: minimum genuine-review threshold and display location (P3.14 / R11)~~ — **resolved 2026-11-16**: minimum 3 (0 hidden, 1–2 static, 3+ moving), existing homepage position, all ratings, visible Pause/Play | — | — |
 | D16 | ~~How the QA-001 test checkout was run (device and address) (P2.6)~~ — **resolved**: the owner confirmed an iPhone at `http://172.20.10.3:5500`; QA-001 fixed in `77c3e8b` and verified with order #527 on 2026-11-14 | — | — |
 | B3 | ~~Running local API can't be restarted from a non-elevated session (P0.6)~~ — **resolved**: the API was restarted with the LAN origin at 09:19 on 2026-11-14 and confirmed healthy at 11:43 | — | — |
+| D17 | Four editorial photographs with unknown source and unverified licence (`about-cinnamon.jpg`, `about-saffron.jpg`, `guide-vanilla.jpg`, `guide-lavender.jpg`; frontend `04d988c`): recover sources and licences, replace them, or knowingly accept the risk of publishing them, including in the public `rebuild` repositories (P3.7) | Public push of `04d988c`; launch | Owner |
 
 ---
 
@@ -1415,6 +1429,8 @@ Nothing here may be invented; each item waits for the owner.
 - **Privacy Policy and Terms** — full text or approval (P4.2).
 - **Product photos** for the 26 products without an image, plus licence confirmation (P3.6, P3.7).
 - **Hero image licence** (`images/hero/hero-banner.jpg`) (P3.7).
+- **Editorial photograph sources and licences** for `about-cinnamon.jpg`, `about-saffron.jpg`, `guide-vanilla.jpg`
+  and `guide-lavender.jpg` (source unknown, licence unverified, 2026-11-20), or replacement images (P3.7, D17).
 - **Product descriptions and fragrance notes** (P4.3).
 - **Scent-family research** — owner browser checks of reference sites; batch 2 approval (P4.4).
 - ~~**Maceration copy** for the Fragrance Guide (P4.5).~~ — **supplied and approved 2026-11-14**, with the owner's
