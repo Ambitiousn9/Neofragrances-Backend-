@@ -249,4 +249,85 @@ async function sendVerificationEmail({ to, customerName, verifyUrl }) {
   });
 }
 
-module.exports = { sendOrderConfirmation, sendPasswordResetEmail, sendVerificationEmail, emailModeNotice };
+/* ---------- Order status emails (storefront roadmap R7) ----------
+   Sent when an admin changes an order's status. Only the statuses listed here send an email
+   ("Pending" is the starting state and never does). The wording makes no delivery-time, refund or
+   remedy promises: it repeats only what the owner-approved Shipping & Delivery and No Refund
+   policies already say. The admin's status note is internal and is never included. */
+const SUPPORT_EMAIL = "Neofragrances001@gmail.com";
+const SUPPORT_PHONE = "0505731824";
+
+const ORDER_STATUS_EMAILS = {
+  Processing: {
+    subject: "is being prepared",
+    heading: "Your order is being prepared",
+    body: "We have started preparing your order. Our team will contact you to agree the delivery fee for your location before delivery is arranged, if we have not done so already.",
+  },
+  Shipped: {
+    subject: "is on its way",
+    heading: "Your order is on its way",
+    body: "Your order has been sent out for delivery. Our rider or courier will call you before delivery, so please keep your phone nearby.",
+  },
+  Delivered: {
+    subject: "has been delivered",
+    heading: "Your order has been delivered",
+    body: "Your order has been marked as delivered. If an item is damaged or incorrect, please report it within 24 hours of delivery with clear photo or video evidence, as explained in our No Refund Policy.",
+  },
+  Cancelled: {
+    subject: "has been cancelled",
+    heading: "Your order has been cancelled",
+    body: "Your order has been cancelled. If you have any questions about this, please contact us.",
+  },
+};
+
+const ORDER_STATUS_EMAIL_STATUSES = Object.freeze(Object.keys(ORDER_STATUS_EMAILS));
+
+// Builds the email for one status change. Returns null for a status that sends no email.
+// Pure (no I/O), so the wording and escaping can be tested directly.
+function orderStatusEmailContent({ customerName, orderId, status, frontendUrl }) {
+  const copy = Object.prototype.hasOwnProperty.call(ORDER_STATUS_EMAILS, status) ? ORDER_STATUS_EMAILS[status] : null;
+  if (!copy) return null;
+  const base = String(frontendUrl || "").replace(/\/+$/, "");
+  const trackUrl = base ? `${base}/track-order.html` : "";
+  const ordersUrl = base ? `${base}/my-account.html#orders` : "";
+  const name = String(customerName || "").trim() || "there";
+  const subject = `Your NeoFragrances order #${orderId} ${copy.subject}`;
+  const links = base
+    ? `<p style="color:#5C4A5E; margin-top:22px; font-size:14px;">You can check your order at any time under
+        <a href="${escapeHtml(ordersUrl)}" style="color:#6B2737;">My Orders</a> or on the
+        <a href="${escapeHtml(trackUrl)}" style="color:#6B2737;">Track Order</a> page.</p>`
+    : `<p style="color:#5C4A5E; margin-top:22px; font-size:14px;">You can check your order at any time under "My Orders" in your account.</p>`;
+  const html = `
+  <div style="font-family: Arial, sans-serif; max-width:520px; margin:0 auto; color:#2B1B2E;">
+    <div style="background:#2B1B2E; padding:24px; text-align:center;">
+      <span style="font-size:22px; font-weight:bold; color:#fff;">Neo<span style="color:#B8935F;">Fragrances</span></span>
+    </div>
+    <div style="padding:30px 24px;">
+      <h2 style="margin-top:0;">${escapeHtml(copy.heading)}</h2>
+      <p style="color:#5C4A5E;">Hello ${escapeHtml(name)},</p>
+      <p style="color:#5C4A5E;">${escapeHtml(copy.body)}</p>
+      <p style="font-weight:bold; margin-top:20px;">Order #${escapeHtml(orderId)} &middot; ${escapeHtml(status)}</p>
+      ${links}
+      <p style="color:#5C4A5E; margin-top:22px; font-size:13px;">Questions? Contact us at
+        <a href="mailto:${SUPPORT_EMAIL}" style="color:#6B2737;">${SUPPORT_EMAIL}</a> or call / WhatsApp ${SUPPORT_PHONE}.</p>
+    </div>
+    <div style="background:#FAF6F0; padding:16px; text-align:center; font-size:12px; color:#5C4A5E;">
+      &copy; 2026 NeoFragrances. All rights reserved.
+    </div>
+  </div>`;
+  const lines = [`Order #${orderId}: ${status}`, copy.body, ...(base ? [`Track: ${trackUrl}`, `My Orders: ${ordersUrl}`] : [])];
+  return { subject, html, lines };
+}
+
+async function sendOrderStatusEmail({ to, customerName, orderId, status, frontendUrl }) {
+  const content = orderStatusEmailContent({ customerName, orderId, status, frontendUrl });
+  if (!content) return false;
+  if (shouldLogInsteadOfSend()) {
+    logDevEmail(`Order status (${status})`, to, content.lines);
+    return true;
+  }
+  await sendViaSendGrid({ to, subject: content.subject, html: content.html });
+  return true;
+}
+
+module.exports = { sendOrderConfirmation, sendOrderStatusEmail, orderStatusEmailContent, ORDER_STATUS_EMAIL_STATUSES, sendPasswordResetEmail, sendVerificationEmail, emailModeNotice };

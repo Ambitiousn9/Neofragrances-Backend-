@@ -7,7 +7,7 @@ Master backlog for the rebuild. Covers both repositories:
 - `neofragrances-frontend` — static storefront + admin portal (Netlify).
 - `neofragrances-server` — Express 5 API + MariaDB/TiDB (Render, TiDB Cloud). This file lives here.
 
-**Last updated: 2026-11-16.** Built from the read-only project audit of 14 November 2026 and updated since
+**Last updated: 2026-11-21.** Built from the read-only project audit of 14 November 2026 and updated since
 as work landed (most recently the storefront roadmap R9–R11 entries on 2026-11-15, and R3 / P1.19 review integrity with migration 010 on 2026-11-16). Every status
 below cites its evidence (commit, file:line, test name and result, or database query). Where the
 evidence was not sufficient, the task says **NEEDS VERIFICATION** rather than guessing. The previous version
@@ -635,7 +635,12 @@ Dependencies & risks / Next action.
 - Dependencies & risks: a new migration; content sanitising; the image-storage decision.
 - Next action: post-launch unless the owner decides otherwise.
 
-**P3.3 — R10: customer-facing light and dark mode (storefront and account area)** · *NOT STARTED*
+**P3.3 — R10: customer-facing light and dark mode (storefront and account area)** · *COMPLETE (Local)*
+- **2026-11-21 status:** built and committed locally in frontend `82fa472` (2026-11-19) through `12b4542`
+  (2026-11-20): the dark-mode plan's Phases 1–3 (foundation, storefront literals, storefront dark theme and
+  toggle) and Phase 5 (sort arrow, print stylesheet `d195c53`, light-theme contrast `12b4542`), each tested by
+  the owner on an iPhone before its commit. Not pushed to `rebuild` or deployed. The requirements below are
+  kept as written.
 - **Owner-approved planned feature** (storefront roadmap **R10**, recorded 2026-11-15). Not an optional suggestion.
   On 2026-11-15 the owner split the admin dashboard out of this task: it gets the same theme capability as the
   separate task **P3.16**.
@@ -957,7 +962,9 @@ Dependencies & risks / Next action.
   - personal data.
 - Next action: owner decision D14, then a design for review.
 
-**P3.16 — Admin dashboard light and dark mode** · *NOT STARTED*
+**P3.16 — Admin dashboard light and dark mode** · *COMPLETE (Local)*
+- **2026-11-21 status:** built and committed locally in frontend `f0dbd77` (admin colour roles) and `000ff1a`
+  (admin dark theme and topbar toggle), both 2026-11-20, after the owner's iPhone test. Not pushed or deployed.
 - **Owner-approved planned feature** (recorded 2026-11-15), split out of P3.3 at the owner's instruction: the
   admin dashboard receives the same theme capability as the customer-facing task (R10), as a **separate
   implementation task**.
@@ -970,10 +977,39 @@ Dependencies & risks / Next action.
 - Dependencies & risks: P3.3's tokens and design decision D4; the `/admin/*` CSP rule; T04 satisfied (see P3.3).
 - Next action: after P3.3, or alongside it once D4 is decided.
 
+**P3.17 — R7: order status emails** · *COMPLETE (Local)*
+- **Storefront roadmap R7** (the revised roadmap adopted 2026-11-15); the owner said "proceed with R7" on 2026-11-21.
+- Required: tell customers by email when an admin changes their order's status.
+- Exists (2026-11-21, local, uncommitted):
+  - `mailer.js`: `orderStatusEmailContent` (pure builder) and `sendOrderStatusEmail`. Emails for **Processing,
+    Shipped, Delivered and Cancelled** only; Pending (the starting state) never sends one. Each gives the order
+    number, the new status, links to My Orders and Track Order (from `FRONTEND_URL`) and the support contacts
+    Neofragrances001@gmail.com / 0505731824. The wording makes no delivery-time, refund or remedy promise; the
+    Delivered email repeats the No Refund Policy's 24-hour rule; the Cancelled email says only that the order was
+    cancelled and to contact us. `DEV_EMAIL_LOG` prints the email locally instead of sending it.
+  - `server.js`: `notifyOrderStatusChange` runs after `PATCH /api/admin/orders/:id/status` has committed and
+    answered. It is not awaited and never throws, so a slow or failing email cannot delay, fail or undo the
+    status change. The admin's note is never included. No email for a repeated, rejected or rolled-back change.
+  - `privacy.html` section 4 lists the new email.
+  - `tests/order-status-email-tests.js` (database-free, port 5094): 33/33; 8/8 mutation runs caught.
+- Defaults: the four statuses above; no per-change "notify customer" switch in admin.
+- Verified 2026-11-21:
+  - owner iPhone test on the running API (`DEV_EMAIL_LOG`): #528 Processing → Delivered and #527 Processing → Shipped
+    each printed exactly one email with the right wording and links; #528 Delivered → Pending printed none;
+  - guarded suites on `nf_test_phase1_20261029@AMBITIOUS:3308`, one at a time: `admin-api-tests.js` 112/112,
+    `order-status-history-tests.js` 92/92, `admin-e2e.js` 98/98 (all exit 0; working database unchanged; test
+    database left with 0 orders); evidence in `NeoFragrances-DB-Validation7-guarded-*`.
+- Remains: real delivery through SendGrid can only be checked on staging (P7) or production.
+- Dependencies & risks: SendGrid configuration in production (P7.2); P4.2 legal review covers the Privacy Policy text.
+- Next action: none locally; release with the rest of the rebuild (P6.6).
+
 ### Phase 4 — Content completion
 *Objective: every customer-facing page carries real, owner-approved information.*
 
 **P4.1 — Shipping, Returns and FAQ pages (storefront roadmap R1)** · *BUILT (Local, uncommitted)* — FAQ and No Refund Policy built 2026-11-17; Shipping & Delivery page with the Lapaz, Accra location map built 2026-11-17 from owner content; awaiting owner review
+- **2026-11-21 status: COMPLETE (Local).** The FAQ, No Refund Policy and Shipping & Delivery pages were committed
+  locally in frontend `a079244` (2026-11-18). Not pushed or deployed. The heading's "uncommitted" status above is
+  historical.
 - Required: real shipping, delivery, returns and FAQ information.
 - Owner content and decisions:
   - FAQ and No Refund Policy received 2026-11-16, kept verbatim outside the repositories in
@@ -1015,7 +1051,15 @@ Dependencies & risks / Next action.
 - Dependencies & risks: owner-supplied facts only (section 7); P4.2 (privacy, terms) is separate.
 - Next action: owner reviews and approves committing; owner supplies Shipping & Delivery content.
 
-**P4.2 — Privacy Policy and Terms of Service** · *PARTIALLY COMPLETE — BLOCKED (owner/legal)*
+**P4.2 — Privacy Policy and Terms of Service** · *BUILT (Local) — legal review required*
+- **2026-11-21 status:** full Privacy Policy and Terms & Conditions pages committed locally in frontend `4efb091`
+  (2026-11-20), after the owner's iPhone test. Every statement was checked against the application code; the
+  footer and the sign-in / register links now say "Terms & Conditions". At the owner's instruction they state no
+  business registration, Data Protection Commission status, retention periods or hosting regions. Still
+  required before launch: legal review, in particular whether the No Refund Policy is consistent with the
+  Electronic Transactions Act, 2008 (Act 772) and the Sale of Goods Act, and which business-identity and address
+  disclosures are needed. 2026-11-21: section 4 of the Privacy Policy lists the R7 order status emails (P3.17).
+  The older notes below are historical.
 - Required: complete policies covering what the site actually does.
 - Exists: one short paragraph each (`privacy.html` 69 words, `terms.html` 61 words), mostly about Google Sign-In.
 - Remains: cover payments (Paystack), email delivery, browser storage (`localStorage`/`sessionStorage`),

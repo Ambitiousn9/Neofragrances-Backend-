@@ -36,7 +36,7 @@ if (!GOOGLE_CLIENT_ID) {
 }
 
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
-const { sendOrderConfirmation, sendPasswordResetEmail, sendVerificationEmail, emailModeNotice } = require("./mailer");
+const { sendOrderConfirmation, sendOrderStatusEmail, ORDER_STATUS_EMAIL_STATUSES, sendPasswordResetEmail, sendVerificationEmail, emailModeNotice } = require("./mailer");
 const app = express();
 
 // Render (and most PaaS hosts) sit behind a reverse proxy — trust the
@@ -1249,6 +1249,24 @@ app.get("/api/admin/orders/:id", requireAdmin, async (req, res) => {
 // Cancelling (Pending/Processing only) returns the order's items to stock in the same
 // transaction, and is final. Every real change writes one order_status_history row in
 // that transaction too, so the status, the restock and the history commit or roll back together.
+// R7: order status emails. Called after an admin status change has been committed. Only the statuses
+// mailer.js has wording for send an email (Processing, Shipped, Delivered, Cancelled); the admin's
+// note is never included. It never throws: every failure is caught and logged without the address.
+async function notifyOrderStatusChange(orderId, status) {
+  try {
+    if (!ORDER_STATUS_EMAIL_STATUSES.includes(status)) return false;
+    const [rows] = await pool.query(
+      "SELECT u.email, u.full_name FROM orders o JOIN users u ON u.id = o.user_id WHERE o.id = ?", [orderId]);
+    if (!rows.length || !rows[0].email) return false;
+    return await sendOrderStatusEmail({
+      to: rows[0].email, customerName: rows[0].full_name, orderId, status, frontendUrl: process.env.FRONTEND_URL,
+    });
+  } catch (err) {
+    console.error(`Order status email failed for order #${orderId} (${status}):`, err && err.message ? err.message : err);
+    return false;
+  }
+}
+
 app.patch("/api/admin/orders/:id/status", requireAdmin, async (req, res) => {
   const id = positiveIdParam(req, res); if (!id) return;
   const { status, note: rawNote } = req.body || {};
@@ -1296,6 +1314,9 @@ app.patch("/api/admin/orders/:id/status", requireAdmin, async (req, res) => {
        VALUES (?, ?, ?, ?, 'admin', ?)`, [id, current, status, req.user.id, note || null]);
     await connection.commit();
     res.json({ success: true, status, restocked });
+    // R7: tell the customer, only after the change is committed and the admin has their answer.
+    // Not awaited, so a slow or failing email can never delay or undo the status change.
+    notifyOrderStatusChange(id, status);
   } catch (err) {
     await connection.rollback();
     console.error(err);
