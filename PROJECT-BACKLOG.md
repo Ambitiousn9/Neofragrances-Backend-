@@ -1003,6 +1003,35 @@ Dependencies & risks / Next action.
 - Dependencies & risks: SendGrid configuration in production (P7.2); P4.2 legal review covers the Privacy Policy text.
 - Next action: none locally; release with the rest of the rebuild (P6.6).
 
+**P3.18 — Design Stage 2: Stardom display typography** · *COMPLETE (Local)*
+- Part of the owner's design programme (2026-11-21): Fontshare Stardom for display headings only; Fraunces and
+  Inter keep their roles.
+- Exists: frontend `49ee912` (2026-11-21, after the owner's iPhone test). `css/tokens.css` adds
+  `--nf-font-headline` and one `@font-face` for the original `Stardom-Regular.woff2`; `css/layout.css` applies it to
+  seven display-heading selectors (23 headings on 9 pages) at weight 400 with `font-synthesis: none`, keeping the
+  italic phrases in Fraunces; the 9 pages preload the font; `'self'` was added to `font-src` in all 53 `_headers`
+  rules and the `404.html` meta tag (owner-approved). `fonts/README.md` and `fonts/ITF-FFL-2.0.txt` (licence text)
+  are in the repository. Tests: `tests/typography-stardom-tests.js` 17/17 (8/8 mutations); O4 in both
+  security-header suites expects `'self'`.
+- **The font file is not in either repository** (decision D18, option C): the ITF Free Font License v2.0 §02
+  forbids making the font available through a public repository, and both `rebuild` repositories are public.
+  Locally, `fonts/stardom` is a junction to the owner's original download, excluded through `.git/info/exclude`.
+- Remains: resolve D18. Until then, a deployment of this code requests a font file that is not there (one
+  failed request per page, 10 references) and the headings fall back to Fraunces.
+- Next action: owner decision D18 before staging (P7) or launch.
+
+**P3.19 — Design Stage 3.1: accessible product cards** · *COMPLETE (Local)*
+- Exists: frontend `a2b88b8` (2026-11-21, after the owner's iPhone test). Product cards no longer carry
+  `role="link"`, `tabindex="0"` or an overriding `aria-label`, so screen readers read the name, price and stock as
+  content; the whole-card click is unchanged and "View details" is the keyboard route (3 tab stops per card instead
+  of 4). `.product-card:has(:focus-visible)` mirrors the hover lift for keyboard users (reduced motion keeps only the
+  shadow), and the wishlist heart carries `aria-pressed`, kept in sync by `refreshWishlistIcons()`.
+- Verified 2026-11-21: `tests/product-card-a11y-tests.js` 18/18 (8/8 mutations); frontend 32 suites 819/819;
+  headless-browser check of tab order, accessible names, wishlist state, offer cards, 390 px and 1366 px, light,
+  dark and reduced motion; guarded `offers-behaviour` 44/44, `restore-app-verify` 34/34, `e2e-checkout` 36/36.
+- Remains: keyboard parity needs `:has()` (Safari 15.4+, Chrome 105+); older browsers keep the normal focus rings.
+- Next action: none locally; release with the rest of the rebuild (P6.6).
+
 ### Phase 4 — Content completion
 *Objective: every customer-facing page carries real, owner-approved information.*
 
@@ -1433,6 +1462,7 @@ Dependencies & risks / Next action.
 | D16 | ~~How the QA-001 test checkout was run (device and address) (P2.6)~~ — **resolved**: the owner confirmed an iPhone at `http://172.20.10.3:5500`; QA-001 fixed in `77c3e8b` and verified with order #527 on 2026-11-14 | — | — |
 | B3 | ~~Running local API can't be restarted from a non-elevated session (P0.6)~~ — **resolved**: the API was restarted with the LAN origin at 09:19 on 2026-11-14 and confirmed healthy at 11:43 | — | — |
 | D17 | Four editorial photographs with unknown source and unverified licence (`about-cinnamon.jpg`, `about-saffron.jpg`, `guide-vanilla.jpg`, `guide-lavender.jpg`; frontend `04d988c`): recover sources and licences, replace them, or knowingly accept the risk of publishing them, including in the public `rebuild` repositories (P3.7) | Public push of `04d988c`; launch | Owner |
+| D18 | Stardom font hosting: the ITF Free Font License v2.0 §02 forbids making the font available through a public repository, and both `rebuild` repositories are public. Interim option C (2026-11-21): the font stays local only and is never committed, pushed or deployed (P3.18). A lasting answer is needed, for example private repositories, written permission from ITF, or a different font | Staging and launch with Stardom headings (without it, Fraunces is shown) | Owner |
 
 ---
 
@@ -1475,6 +1505,7 @@ Nothing here may be invented; each item waits for the owner.
 - **Hero image licence** (`images/hero/hero-banner.jpg`) (P3.7).
 - **Editorial photograph sources and licences** for `about-cinnamon.jpg`, `about-saffron.jpg`, `guide-vanilla.jpg`
   and `guide-lavender.jpg` (source unknown, licence unverified, 2026-11-20), or replacement images (P3.7, D17).
+- **Stardom font hosting decision** — how the font can reach the live site within its licence (D18, P3.18).
 - **Product descriptions and fragrance notes** (P4.3).
 - **Scent-family research** — owner browser checks of reference sites; batch 2 approval (P4.4).
 - ~~**Maceration copy** for the Fragrance Guide (P4.5).~~ — **supplied and approved 2026-11-14**, with the owner's
@@ -1530,6 +1561,15 @@ Earlier re-runs between the two passes:
 | account-controls-tests | 87/87 (guarded, after G-9) | 2026-11-14 |
 | Database-free (backend): admin-session 23, auth-rate-limit 51, security-headers 43, payment-reliability 79, payment-issues 84, password-session 33, startup-config 46, money-validation 11, maintenance-guard 22, email-normalisation 18, password-minimum 17; isolated-db-guard 29 | all pass | 2026-11-14 |
 | Frontend: maintenance-page 22, storefront-security-headers 34, admin-security-headers 29, admin-maintenance 30, admin-logout 14, admin-payment-issues 30 (one long-standing review observation), product-details-notes 13, password-minimum 14 | all pass | 2026-11-14 |
+
+**2026-11-21 guarded re-runs** (one at a time on `nf_test_phase1_20261029` at 127.0.0.1:3308; working database
+unchanged): for P3.19, `offers-behaviour` 44/44, `restore-app-verify` 34/34 and `e2e-checkout` 36/36. Two stale
+expectations were then corrected in `40680a2`: `scent-family-storefront-e2e` H2a now counts the homepage section
+that the Fragrance Education strip adds at runtime (10 sections), and `offers-multi-product-tests` D34 expects the
+current theme's focus ring (wine `#6B2737` in light, `#D4B27C` in dark) instead of the retired gold. After the fix:
+`offers-multi-product-tests` 127/127 and `scent-family-storefront-e2e` 62/62 (a first combined run had one C9
+navigation-timing failure at low free memory; 62/62 when re-run alone). Database-free backend suites: 13 suites,
+490 checks (`payment-reliability` 80; one 78/80 run on timing windows at 0.64 GB free memory, then 80/80 three times).
 
 Every database-backed suite has now been run in its current form (`e2e-checkout.js` first on 2026-11-15, P2.3).
 Per-suite detail: `tests/README.md` (some rows stale — P2.4).
