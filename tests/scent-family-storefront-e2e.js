@@ -248,7 +248,10 @@ const imageSums = () => Object.fromEntries(fs.readdirSync(IMG_DIR).sort().map(f 
     let h = await homeView(); const integrity1 = await homeIntegrity();
     const unclassifiedInStock = Number((await q("SELECT COUNT(*) n FROM products WHERE deleted_at IS NULL AND scent_family IS NULL AND stock_qty > 0"))[0].n);
     check("H1. hidden while Fresh has 0 and Woody 4 in stock (unclassified in-stock products, " + unclassifiedInStock + ", never count)", h.hidden === true && h.cards.length === 0 && unclassifiedInStock > 20, js(h));
-    const expectedSections = (fs.readFileSync(path.join(FRONT_DIR, "index.html"), "utf8").match(/<section\b/g) || []).length;
+    // index.html's own <section> tags, plus one per Fragrance Education slot: js/education-strip.js appends a
+    // <section> to each .nf-edu-slot at runtime (strip added 2026-11-17), so the live page has one more.
+    const homeSrc = fs.readFileSync(path.join(FRONT_DIR, "index.html"), "utf8");
+    const expectedSections = (homeSrc.match(/<section\b/g) || []).length + (homeSrc.match(/class="nf-edu-slot"/g) || []).length;
     // Each existing homepage element is reported on its own so a failure names exactly what broke.
     check("H2a. all " + expectedSections + " homepage sections are present, in source order", integrity1.sections.length === expectedSections, js(integrity1.sections));
     check("H2b. hero title and live product stats render", !!integrity1.heroTitle && integrity1.heroStats, js([integrity1.heroTitle, integrity1.heroStats]));

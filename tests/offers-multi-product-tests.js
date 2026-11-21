@@ -770,8 +770,12 @@ const RESTORED_SQL = `SELECT o.*, op.id AS op_id, op.product_id, op.original_pri
     // A real Tab keypress from row 1's sale price lands on row 2's remove button, which must show the gold focus ring.
     await ev(`document.querySelector('${rowSel(live50[0])} [data-k="sale_price"]').focus(); true`);
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 }); await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-    const focusRing = await ev(`(()=>{const b=document.activeElement; return (b.matches('${rowSel(live50[1])} [data-op-remove]') ? "row2-remove " : "elsewhere ") + getComputedStyle(b).outlineStyle + " " + getComputedStyle(b).outlineColor;})()`);
-    check("D34. keyboard: Tab moves through the rows in order, and focus is visible (gold focus ring on the remove button)", /^row2-remove solid/.test(focusRing) && /184, 147, 95/.test(focusRing), focusRing);
+    const focusRing = await ev(`(()=>{const b=document.activeElement; return (b.matches('${rowSel(live50[1])} [data-op-remove]') ? "row2-remove " : "elsewhere ") + getComputedStyle(b).outlineStyle + " " + getComputedStyle(b).outlineColor + " theme=" + (document.documentElement.getAttribute("data-theme") || "light");})()`);
+    // Admin follows the device theme since dark mode Stage 4B, and the drawer's focus ring is --nf-focus
+    // (Stage 5B, css/admin.css .adm-drawer :focus-visible): wine #6B2737 in light, #D4B27C in dark (css/tokens.css).
+    // Each theme must show exactly its own colour; the retired gold (184, 147, 95) is no longer correct in either.
+    const ringColour = /theme=dark$/.test(focusRing) ? /rgb\(212, 178, 124\)/ : /rgb\(107, 39, 55\)/;
+    check("D34. keyboard: Tab moves through the rows in order, and focus is visible (the theme's focus ring on the remove button)", /^row2-remove solid/.test(focusRing) && ringColour.test(focusRing), focusRing);
     await click("[data-drawer-close]"); await drawerClosed();
 
     const overflow = {};
