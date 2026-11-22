@@ -739,6 +739,27 @@ Dependencies & risks / Next action.
   - admin "Add Product" defaulting a missing image to the non-existent `placeholder.jpg` (old backlog #7)
     still needs verification.
 - Evidence: read-only `SELECT` plus a file-existence check (2026-11-14).
+- **2026-11-22 re-verification (content/data quality; read-only image review for design Stage 3.2):** still **26**
+  active products without a usable image, exactly the set above. Source: the local API's product list (166 active
+  products) plus a file-existence check against the frontend `images/` folder; no database read or write. By category:
+  - **20 reference the non-existent `images/perfumes/placeholder.jpg`:** 120003 Oud De Arabia, 120004 Oud Madness,
+    120036 Caramel me crazy, 120037 Serpent Fury, 120038 Royal Night, 120039 Serpent Sage, 180002 Smoky,
+    180003 Jean Lowe Noir, 180004 Athena, 210002 Marshmallow Blush, 210003 Khair Fusion, 210004 Molten Caramel,
+    210005 Minya, 210006 Emir Cherry Cola, 210007 Emir Super Crush, 210008 Emir Vanilla Roses, 210009 Taskeen,
+    210010 Taskeen Marina, 210011 Qissa Delicious, 240003 Rayhaan Tropical Vibes;
+  - **4 reference named files that are not in the folder:** 120011 `images/perfumes/Ish Al Shuyukh Silver.png`,
+    120016 `images/perfumes/Art of universe.png`, 120020 `images/perfumes/Fire on Ice.png`,
+    120024 `images/perfumes/Haya.png` (no file in the folder starts with the same name; no replacement file name is assumed);
+  - **1 path without an extension:** 120013 Atheeri → `images/perfumes/Atheeri`, while `images/perfumes/Atheeri.png`
+    exists (see also P4.7);
+  - **1 with no image reference at all:** 270038 afro leather (the local-only product).
+  All 26 show the bottle illustration, which since Stage 3.2 sits inside the same matted frame as the photos.
+  (The Stage 3.2 image-review summary first gave this split as "18 + 6"; that was a counting error, corrected here
+  from the per-product data. The 2026-11-14 figures above were right.)
+- **Required future action:** verify the original source and licence of every image (P3.7), obtain suitable
+  licensed photos, then correct the references through an approved data-maintenance task (admin or approved data
+  change; never by hand in production). **Database and image corrections are DEFERRED**: nothing was changed on
+  2026-11-22.
 - Dependencies & risks: owner photos and licensing (P3.7).
 - Next action: owner supplies photos; approve or reject the two path fixes.
 
