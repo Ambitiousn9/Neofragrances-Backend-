@@ -938,7 +938,7 @@ Dependencies & risks / Next action.
 - Next action: commit with owner approval; then the release path (P6.6, Phase 7).
 - Marked COMPLETE (Local) on 2026-11-17 after every required regression check passed (owner instruction).
 
-**P3.15 — R9 / ACCT-AV-01: customer profile-picture management** · *NOT STARTED*
+**P3.15 — R9 / ACCT-AV-01: customer profile-picture management** · *BUILT (Local, uncommitted — awaiting owner review and iPhone test)*
 - **Owner-approved planned feature** (storefront roadmap **R9**, recorded 2026-11-15). Not an optional suggestion.
 - Required:
   - customers can upload a profile picture, preview it before saving, change or replace it, and remove it, from
@@ -982,6 +982,12 @@ Dependencies & risks / Next action.
   - upload endpoints are a new attack surface;
   - personal data.
 - Next action: owner decision D14, then a design for review.
+- **2026-11-23 Stage A2 BUILT (Local, uncommitted).** Owner decisions: D14 = a separate `user_avatars` table; server-side decoding and re-encoding with **sharp**; privacy wording drafted for approval (`privacy.html` not edited); migration 011 local only; guarded suites authorised.
+  - **sharp 0.35.5** (exact). 0.34.x carries libvips/libheif/librsvg advisories (GHSA-f88m-g3jw-g9cj, GHSA-rgj7-g3m4-5g8c, GHSA-wq5f-xc86-pv6w), fixed only in 0.35.5, which needs **Node ≥ 20.9**. Render's Node version is unverified (check the build log); `engines` left at `>=18`; `avatar.js` loads sharp lazily, so if it cannot load only the picture routes answer 503.
+  - **Migration 011** (`user_avatars`: user_id PK/FK ON DELETE CASCADE, mime, MEDIUMBLOB, width, height, byte_size, updated_at) applied to `nf_test_phase1_20261029` and the local working database after dumps `NeoFragrances-DB-Backups\pre-011-avatars-20261123-132838`. **Not in production.**
+  - API: `GET` / `PUT` / `DELETE /api/me/avatar` (requireAuth; the account is always the token's id; per-customer rate limit 20/hour checked before the body is read; `express.raw` capped at 5 MB; content sniffed JPEG/PNG/WebP; decoded with a 24-megapixel limit; stored as a 512 x 512 WebP with no EXIF/GPS/ICC/XMP; one atomic upsert; returned only to the owner as a `data:` URL; `/api/me/*` is no-store). No CSP or `_headers` change.
+  - Frontend: My Account Profile editor (upload, local preview, save / cancel, change, remove with confirmation), Overview picture, mobile-menu picture; initials fallback.
+  - Tests: backend `avatar-unit-tests.js` 27/27 (DB-free), `avatar-api-tests.js` 27/27 and `avatar-e2e.js` (browser) on the isolated test database; frontend `avatar-ui-tests.js` 33/33. Remaining: owner review, iPhone test, privacy wording, production migration with 002–010.
 
 **P3.16 — Admin dashboard light and dark mode** · *COMPLETE (Local)*
 - **2026-11-21 status:** built and committed locally in frontend `f0dbd77` (admin colour roles) and `000ff1a`

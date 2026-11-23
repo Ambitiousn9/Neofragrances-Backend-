@@ -29,6 +29,8 @@ const accounts = require("./accounts");
 const { createRateLimiter, createLoginThrottle } = require("./rate-limit");
 const { securityHeaders } = require("./security-headers");
 const paymentIssues = require("./payment-issues");
+const avatar = require("./avatar"); // loads sharp lazily, on the first upload
+
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
 
 if (!GOOGLE_CLIENT_ID) {
@@ -1999,6 +2001,77 @@ app.patch("/api/me", requireAuth, async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Could not update your profile." });
+  }
+});
+
+// ---------- Profile picture (P3.15 / R9, Stage A2, 2026-11-23) ----------
+// One picture per customer in user_avatars (migration 011; owner decision D14: the database, because
+// Render's disk is ephemeral). The account is ALWAYS req.user.id from the verified token: no route takes
+// a user id, so one customer can never read, replace or remove another's picture. Uploads are decoded
+// and re-encoded by sharp (avatar.js) into a 512 x 512 WebP with no metadata; the browser sends the
+// raw file bytes (any Content-Type: the format is recognised from the bytes). Pictures are private:
+// they are only ever returned to their owner, as a data: URL (the storefront CSP allows data: images,
+// and the API's same-origin CORP would block a cross-origin <img> anyway). /api/me/* is no-store.
+const avatarUploadLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 20, maxKeys: RATE_LIMIT_MAX_KEYS });
+const avatarDataUrl = (row) => `data:${row.mime};base64,${Buffer.from(row.image).toString("base64")}`;
+const avatarJson = (row) => (row ? { avatar: { dataUrl: avatarDataUrl(row), updatedAt: row.updated_at } } : { avatar: null });
+
+app.get("/api/me/avatar", requireAuth, async (req, res) => {
+  try {
+    const [rows] = await pool.query("SELECT mime, image, updated_at FROM user_avatars WHERE user_id = ?", [req.user.id]);
+    res.json(avatarJson(rows[0] || null));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Could not load your profile picture." });
+  }
+});
+
+app.put(
+  "/api/me/avatar",
+  requireAuth,
+  (req, res, next) => {
+    // Counted before the body is read, so a flood of uploads is refused cheaply.
+    if (avatarUploadLimiter.limited(`user:${req.user.id}`)) {
+      return res.status(429).json({ error: "Too many uploads. Please wait a while and try again.", code: "RATE_LIMITED" });
+    }
+    next();
+  },
+  express.raw({ type: () => true, limit: avatar.MAX_UPLOAD_BYTES }),
+  async (req, res) => {
+    let processed;
+    try {
+      processed = await avatar.processUpload(req.body);
+    } catch (err) {
+      if (err instanceof avatar.AvatarError) return res.status(err.status).json({ error: err.message, code: err.code });
+      console.error(err);
+      return res.status(500).json({ error: "Could not process that image." });
+    }
+    try {
+      // One atomic upsert: the previous picture is replaced in the same statement, so a failure leaves
+      // the old picture intact and there is never a moment with two pictures or none.
+      await pool.query(
+        `INSERT INTO user_avatars (user_id, mime, image, width, height, byte_size) VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE mime = VALUES(mime), image = VALUES(image), width = VALUES(width),
+           height = VALUES(height), byte_size = VALUES(byte_size), updated_at = CURRENT_TIMESTAMP`,
+        [req.user.id, processed.mime, processed.image, processed.width, processed.height, processed.byteSize]
+      );
+      const [rows] = await pool.query("SELECT mime, image, updated_at FROM user_avatars WHERE user_id = ?", [req.user.id]);
+      res.json(avatarJson(rows[0] || null));
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: "Could not save your profile picture. Please try again.", code: "STORAGE_FAILED" });
+    }
+  }
+);
+
+app.delete("/api/me/avatar", requireAuth, async (req, res) => {
+  try {
+    // Only this customer's row can match; deleting a picture that does not exist is not an error.
+    await pool.query("DELETE FROM user_avatars WHERE user_id = ?", [req.user.id]);
+    res.json({ avatar: null });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Could not remove your profile picture. Please try again.", code: "STORAGE_FAILED" });
   }
 });
 
