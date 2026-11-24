@@ -345,7 +345,22 @@ const BASE_SQL = "SELECT (SELECT COUNT(*) FROM users) u,(SELECT COUNT(*) FROM pr
     /* ---------- 8i. coupons (Milestone 6, migration 002) ---------- */
     await go(`${ADM}/coupons.html`);
     await waitFor(`!!document.getElementById("f-body")`);
-    check("8i. Coupons sits under Catalog, directly after Special offers", await ev(`(()=>{const g=[...document.querySelectorAll(".adm-nav-group")].find(x=>x.querySelector(".adm-nav-title")?.textContent.trim()==="Catalog"); if(!g) return false; const items=[...g.querySelectorAll(".adm-nav a")].map(a=>a.textContent.trim()); return items.indexOf("Coupons") === items.indexOf("Special offers")+1;})()`));
+    // Phase 1A (2026-11-24, owner-approved navigation): offers and coupons moved to a "Promotions" group.
+    check("8i. Coupons sits under Promotions, directly after Special offers", await ev(`(()=>{const g=[...document.querySelectorAll(".adm-nav-group")].find(x=>x.querySelector(".adm-nav-title")?.textContent.trim()==="Promotions"); if(!g) return false; const items=[...g.querySelectorAll(".adm-nav a")].map(a=>a.textContent.trim()); return items.indexOf("Special offers") >= 0 && items.indexOf("Coupons") === items.indexOf("Special offers")+1;})()`));
+    // Phase 1A: Log out lives only in the topbar account menu; the menu opens on its first item and Escape returns focus.
+    check("8i2. Log out is only in the account menu (none in the sidebar); the menu opens and Escape closes it back to its button",
+      await ev(`!document.querySelector(".adm-sidebar [data-adm-logout]") && document.querySelectorAll("[data-adm-logout]").length === 1 && !!document.querySelector("#adm-account-menu [data-adm-logout]")`)
+      && await click("#adm-account-btn") && await waitFor(`!document.getElementById("adm-account-menu").hidden && document.activeElement?.getAttribute("role") === "menuitem"`, 3000)
+      && (await key("Escape", "Escape", 27), await waitFor(`document.getElementById("adm-account-menu").hidden && document.activeElement === document.getElementById("adm-account-btn") && document.getElementById("adm-account-btn").getAttribute("aria-expanded") === "false"`, 3000)));
+    // Phase 1A: the desktop sidebar collapses to a 72px rail, the choice survives a reload, and expanding restores 240px.
+    await click("[data-adm-rail-toggle]"); await sleep(400);
+    const railCollapsed = await ev(`document.querySelector(".adm-shell").dataset.rail === "collapsed" && Math.round(document.querySelector(".adm-sidebar").getBoundingClientRect().width) === 72`);
+    await go(`${ADM}/coupons.html`); await waitFor(`!!document.querySelector(".adm-shell")`);
+    const railKept = await ev(`document.querySelector(".adm-shell").dataset.rail === "collapsed" && document.querySelector("[data-adm-rail-toggle]").getAttribute("aria-expanded") === "false"`);
+    await click("[data-adm-rail-toggle]"); await sleep(400);
+    const railBack = await ev(`document.querySelector(".adm-shell").dataset.rail === "expanded" && Math.round(document.querySelector(".adm-sidebar").getBoundingClientRect().width) === 240`);
+    await ev(`localStorage.removeItem("nf-admin-sidebar"); true`);
+    check("8i3. sidebar rail: collapse to 72px, kept after reload, expand back to 240px", railCollapsed && railKept && railBack, JSON.stringify({ railCollapsed, railKept, railBack }));
 
     await click("#new-coupon");
     await waitFor(`!!document.getElementById("coupon-form")`);
