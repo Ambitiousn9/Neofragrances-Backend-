@@ -84,15 +84,51 @@ const solid = (w, h, bg = "#c8806a") => sharp({ create: { width: w, height: h, c
   check("S1 GET, PUT and DELETE /api/me/avatar all require a signed-in customer", /app\.get\("\/api\/me\/avatar", requireAuth,/.test(SERVER) && /app\.put\(\s*"\/api\/me\/avatar",\s*requireAuth,/.test(SERVER) && /app\.delete\("\/api\/me\/avatar", requireAuth,/.test(SERVER));
   const block = SERVER.slice(SERVER.indexOf("Profile picture (P3.15"), SERVER.indexOf('app.post("/api/me/password"'));
   const avatarPaths = [...SERVER.matchAll(/app\.(?:get|put|post|patch|delete)\(\s*"([^"]*avatar[^"]*)"/g)].map(m => m[1]);
-  check("S2 no avatar route takes a user id: the account is always the token's (exact path, no req.params/req.query)",
-    avatarPaths.length === 3 && avatarPaths.every(p => p === "/api/me/avatar") && !/req\.(params|query)/.test(block), JSON.stringify(avatarPaths));
+  // 2026-11-23: + PUT /api/me/avatar/visibility (the customer's own "show on my reviews" switch).
+  check("S2 no avatar route takes a user id: the account is always the token's (exact paths, no req.params/req.query)",
+    avatarPaths.length === 4 && avatarPaths.filter(p => p === "/api/me/avatar").length === 3 && avatarPaths.filter(p => p === "/api/me/avatar/visibility").length === 1
+    && !/req\.(params|query)/.test(block), JSON.stringify(avatarPaths));
   check("S3 the rate limit runs before the body is read; the body is capped at avatar.MAX_UPLOAD_BYTES",
     block.indexOf("avatarUploadLimiter.limited") < block.indexOf("express.raw(") && /express\.raw\(\{ type: \(\) => true, limit: avatar\.MAX_UPLOAD_BYTES \}\)/.test(block));
   check("S4 saving is one atomic upsert keyed by req.user.id (a failure leaves the old picture)", /INSERT INTO user_avatars[\s\S]*?ON DUPLICATE KEY UPDATE[\s\S]*?\[req\.user\.id, processed\.mime/.test(block));
   check("S5 removal deletes only the caller's row", /DELETE FROM user_avatars WHERE user_id = \?", \[req\.user\.id\]/.test(block) && (block.match(/DELETE FROM user_avatars/g) || []).length === 1);
-  check("S6 storage failures are answered with 500 STORAGE_FAILED, not a stack trace", (block.match(/code: "STORAGE_FAILED"/g) || []).length === 2);
+  check("S6 storage failures are answered with 500 STORAGE_FAILED, not a stack trace (upload, switch, removal)", (block.match(/code: "STORAGE_FAILED"/g) || []).length === 3);
   check("S7 pictures are returned only as data: URLs of the stored type", /`data:\$\{row\.mime\};base64,/.test(block));
   check("S8 /api/me/avatar responses are never cached (security-headers no-store covers /api/me/*)", require("../security-headers").isNoStorePath("/api/me/avatar"));
+
+  // ---------- review pictures (migration 012, 2026-11-23) ----------
+  const big = (await avatar.processUpload(await solid(800, 800, "#225588").jpeg().toBuffer())).image;
+  avatar._reviewThumbCache.clear();
+  const t1 = await avatar.reviewThumbDataUrl(41, big, new Date("2026-11-23T10:00:00Z"));
+  const tm = t1 && await sharp(Buffer.from(t1.split(",")[1], "base64")).metadata();
+  check("V1 a review thumbnail is a 96 x 96 WebP data: URL with no metadata, a few KB",
+    /^data:image\/webp;base64,[A-Za-z0-9+/]+=*$/.test(t1 || "") && tm.width === 96 && tm.height === 96 && !tm.exif && !tm.icc && t1.length < 12000, t1 && t1.length);
+  check("V2 the same picture version is served from the cache", avatar.cachedReviewThumb(41, new Date("2026-11-23T10:00:00Z")) === t1);
+  const other = (await avatar.processUpload(await solid(800, 800, "#bb3311").jpeg().toBuffer())).image;
+  const t2 = await avatar.reviewThumbDataUrl(41, other, new Date("2026-11-23T11:00:00Z"));
+  check("V3 a replaced picture (new updated_at) gives a new thumbnail and drops the old version from the cache",
+    t2 && t2 !== t1 && avatar.cachedReviewThumb(41, new Date("2026-11-23T10:00:00Z")) === undefined && avatar.cachedReviewThumb(41, new Date("2026-11-23T11:00:00Z")) === t2);
+  const origErr2 = console.error; console.error = () => {};
+  const t3 = await avatar.reviewThumbDataUrl(42, Buffer.from("not an image"), new Date());
+  console.error = origErr2;
+  check("V4 a corrupt stored image gives null (the page shows initials) and is not cached", t3 === null && avatar.cachedReviewThumb(42, new Date()) === undefined);
+  const pub = SERVER.slice(SERVER.indexOf("async function reviewAuthorAvatars"), SERVER.indexOf('app.get("/api/reviews/highlights"'));
+  check("V5 only authors who turned the switch on: every picture query filters show_on_reviews = 1",
+    (pub.match(/FROM user_avatars WHERE show_on_reviews = 1 AND user_id IN \(\?\)/g) || []).length === 2 && !/FROM user_avatars WHERE (?!show_on_reviews = 1)/.test(pub));
+  check("V6 a picture failure never breaks the review list (caught; initials instead)", /\} catch \(err\) \{\n    console\.error\("review pictures unavailable:", err\.message\);/.test(pub));
+  const hl = SERVER.slice(SERVER.indexOf('app.get("/api/reviews/highlights"'), SERVER.indexOf("// The signed-in customer's own review of a product"));
+  check("V7 homepage highlights: avatar per review, user_id read but never sent, no email/account fields",
+    /avatar: pictures\.get\(r\.user_id\) \|\| null,/.test(hl) && !/\buser_id:|userId:|email/.test(hl.slice(hl.indexOf("res.json(")) ));
+  const pdp = SERVER.slice(SERVER.indexOf('app.get("/api/products/:id/reviews"'), SERVER.indexOf("// ---------- Review integrity")).replace(/^\s*\/\/.*$/gm, "");
+  check("V8 product reviews: explicit columns (no reviews.*), user_id stripped from every row, pictures only for an active product",
+    !/reviews\.\*/.test(pdp) && /res\.json\(rows\.map\(\(\{ user_id, \.\.\.review \}\) => \(\{ \.\.\.review, avatar: pictures\.get\(user_id\) \|\| null \}\)\)\);/.test(pdp)
+    && /SELECT id FROM products WHERE id = \? AND deleted_at IS NULL/.test(pdp) && /WHERE reviews\.product_id = \? AND reviews\.hidden = 0/.test(pdp));
+  const vis = SERVER.slice(SERVER.indexOf('app.put("/api/me/avatar/visibility"'), SERVER.indexOf('app.delete("/api/me/avatar"'));
+  check("V9 the switch: signed-in only, a real boolean, own row only, 404 without a picture",
+    /app\.put\("\/api\/me\/avatar\/visibility", requireAuth,/.test(vis) && /if \(typeof value !== "boolean"\)/.test(vis)
+    && /UPDATE user_avatars SET show_on_reviews = \? WHERE user_id = \?", \[value \? 1 : 0, req\.user\.id\]/.test(vis) && /code: "NO_PICTURE"/.test(vis));
+  check("V10 replacing a picture keeps the choice (the upsert never touches show_on_reviews)",
+    !/ON DUPLICATE KEY UPDATE[^;]*show_on_reviews/.test(block) && /INSERT INTO user_avatars \(user_id, mime, image, width, height, byte_size\)/.test(block));
 
   console.log(`\n${passed}/${passed + failed} passed`);
   process.exit(failed ? 1 : 0);

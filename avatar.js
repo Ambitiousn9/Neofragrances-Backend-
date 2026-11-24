@@ -58,4 +58,43 @@ async function processUpload(buf) {
   }
 }
 
-module.exports = { processUpload, sniffFormat, AvatarError, MAX_UPLOAD_BYTES, MAX_INPUT_PIXELS, OUTPUT_SIZE, STORED_MIME, _loadSharp: loadSharp };
+// ---------- Review thumbnails (2026-11-23, migration 012) ----------
+// Published reviews show a small copy of the author's picture, only when the author has turned on
+// "Show my picture on my published reviews". The stored 512 x 512 WebP is shrunk to 96 x 96 (about
+// 2-4 KB) so the public review lists stay light, and returned as a data: URL (no image URL, no account
+// id, nothing cross-origin: the storefront CSP already allows data: images). Results are cached per
+// (user, picture version); a replaced picture has a new updated_at, so the cache never serves an old
+// one. Any failure (sharp missing, corrupt image) gives null and the page shows the initials.
+const REVIEW_THUMB_SIZE = 96;
+const REVIEW_THUMB_QUALITY = 78;
+const REVIEW_THUMB_CACHE_MAX = 500;
+const reviewThumbCache = new Map();
+
+const reviewThumbKey = (userId, updatedAt) => `${userId}:${updatedAt instanceof Date ? updatedAt.getTime() : String(updatedAt)}`;
+// The cached thumbnail for this picture version, or undefined (so callers can skip reading the image).
+const cachedReviewThumb = (userId, updatedAt) => reviewThumbCache.get(reviewThumbKey(userId, updatedAt));
+
+async function reviewThumbDataUrl(userId, image, updatedAt) {
+  const key = reviewThumbKey(userId, updatedAt);
+  if (reviewThumbCache.has(key)) return reviewThumbCache.get(key);
+  const sharp = loadSharp();
+  if (!sharp) return null;
+  let url = null;
+  try {
+    const out = await sharp(Buffer.from(image), { limitInputPixels: MAX_INPUT_PIXELS, failOn: "error" })
+      .resize(REVIEW_THUMB_SIZE, REVIEW_THUMB_SIZE, { fit: "cover" })
+      .webp({ quality: REVIEW_THUMB_QUALITY })
+      .toBuffer();
+    url = `data:image/webp;base64,${out.toString("base64")}`;
+  } catch (err) {
+    console.error("review thumbnail failed:", err.message);
+    return null; // not cached: a later request may succeed
+  }
+  for (const k of reviewThumbCache.keys()) if (k.startsWith(`${userId}:`)) reviewThumbCache.delete(k); // older versions
+  if (reviewThumbCache.size >= REVIEW_THUMB_CACHE_MAX) reviewThumbCache.delete(reviewThumbCache.keys().next().value);
+  reviewThumbCache.set(key, url);
+  return url;
+}
+
+module.exports = { processUpload, sniffFormat, AvatarError, MAX_UPLOAD_BYTES, MAX_INPUT_PIXELS, OUTPUT_SIZE, STORED_MIME, _loadSharp: loadSharp,
+  reviewThumbDataUrl, cachedReviewThumb, REVIEW_THUMB_SIZE, _reviewThumbCache: reviewThumbCache };

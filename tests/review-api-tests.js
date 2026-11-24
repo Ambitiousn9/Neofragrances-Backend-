@@ -116,10 +116,13 @@ const call = async (method, url, token, body) => {
     /* ---------- what the storefront receives ---------- */
     r = await call("GET", `/api/products/${P1}/reviews`);
     const list = r.data || [];
-    const byUser = Object.fromEntries(list.map(x => [x.user_id, x]));
-    check("V9 GET lists both reviews of P1, newest first, with the reviewer's name and verified flag",
-      r.status === 200 && list.length === 2 && list[0].user_id === A && byUser[A].full_name === "Ama Buyer" && byUser[A].is_verified_purchase === 1 && byUser[B].is_verified_purchase === 0 && byUser[B].rating === 4,
-      JSON.stringify(list.map(x => ({ u: x.user_id, n: x.full_name, v: x.is_verified_purchase }))));
+    // 2026-11-23: the public list no longer carries user_id (no account ids exposed); match rows by review id.
+    const ridOf = async (u, p) => ((await q("SELECT id FROM reviews WHERE user_id = ? AND product_id = ?", [u, p]))[0] || {}).id;
+    const idA1 = await ridOf(A, P1), idB1 = await ridOf(B, P1);
+    const byUser = { [A]: list.find(x => x.id === idA1), [B]: list.find(x => x.id === idB1) };
+    check("V9 GET lists both reviews of P1, newest first, with the reviewer's name and verified flag, and no user_id",
+      r.status === 200 && list.length === 2 && list[0].id === idA1 && !!byUser[A] && !!byUser[B] && list.every(x => !("user_id" in x)) && byUser[A].full_name === "Ama Buyer" && byUser[A].is_verified_purchase === 1 && byUser[B].is_verified_purchase === 0 && byUser[B].rating === 4,
+      JSON.stringify(list.map(x => ({ id: x.id, n: x.full_name, v: x.is_verified_purchase, uid: x.user_id }))));
     check("V10 the comment comes back exactly as written (the storefront escapes it when rendering)", byUser[B] && byUser[B].comment === "Lovely <b>evening</b> scent");
     const leaked = list.flatMap(x => Object.keys(x)).filter(k => /email|password|phone|token|role|disabled/i.test(k));
     check("V11 no account data beyond the reviewer's name is served", leaked.length === 0, leaked.join(","));
@@ -132,7 +135,7 @@ const call = async (method, url, token, body) => {
     /* ---------- moderation ---------- */
     await q("UPDATE reviews SET hidden = 1 WHERE user_id = ? AND product_id = ?", [B, P1]);
     r = await call("GET", `/api/products/${P1}/reviews`);
-    check("V14 a hidden review is never served (row and comment both absent)", r.status === 200 && r.data.length === 1 && r.data[0].user_id === A && !JSON.stringify(r.data).includes("Lovely"), JSON.stringify(r.data));
+    check("V14 a hidden review is never served (row and comment both absent)", r.status === 200 && r.data.length === 1 && r.data[0].id === idA1 && !r.data.some(x => x.id === idB1) && !JSON.stringify(r.data).includes("Lovely"), JSON.stringify(r.data));
     r = await call("POST", `/api/products/${P1}/reviews`, tC, { rating: 1 });
     tot = (await q("SELECT avg_rating, review_count FROM products WHERE id = ?", [P1]))[0];
     check("V15 recalculation ignores hidden reviews (visible 5 and 1 → 3.0, 2)", r.status === 201 && Number(tot.avg_rating) === 3 && tot.review_count === 2, JSON.stringify(tot));
@@ -223,7 +226,7 @@ const call = async (method, url, token, body) => {
     const pubAfter = (await call("GET", `/api/products/${P1}/reviews`)).data || [];
     tot = (await q("SELECT avg_rating, review_count FROM products WHERE id = ?", [P1]))[0];
     check("U7 editing a hidden review keeps it hidden: saved, still not served, still not counted",
-      r.status === 200 && bRow.hidden === 1 && bRow.rating === 5 && !pubAfter.some(x => x.user_id === B) && Number(tot.avg_rating) === 1.5 && tot.review_count === 2, JSON.stringify({ bRow, tot }));
+      r.status === 200 && bRow.hidden === 1 && bRow.rating === 5 && !pubAfter.some(x => x.id === idB1) && pubAfter.length > 0 && Number(tot.avg_rating) === 1.5 && tot.review_count === 2, JSON.stringify({ bRow, tot }));
 
     /* ---------- R11: GET /api/reviews/highlights (homepage strip, owner decisions D15) ---------- */
     // Extra fixtures: a one-word name (through the API), a review of an archived product and a
@@ -254,8 +257,8 @@ const call = async (method, url, token, body) => {
     const keys = [...new Set(hl.flatMap(x => Object.keys(x)))].sort().join(",");
     const productKeys = [...new Set(hl.flatMap(x => Object.keys(x.product || {})))].sort().join(",");
     const json = JSON.stringify(r.data);
-    check("H5 only review fields: id, rating, comment, verified, short reviewer name, product {id, name}, created_at — no full names or account data",
-      keys === "comment,created_at,id,product,rating,reviewer,verified" && productKeys === "id,name" && !/Buyer|Browser|Commenter|Spaces|full_name|user_id|email|phone|hidden/i.test(json), `${keys} | ${productKeys}`);
+    check("H5 only review fields: id, rating, comment, verified, short reviewer name, avatar (null unless the author opted in), product {id, name}, created_at — no full names or account data",
+      keys === "avatar,comment,created_at,id,product,rating,reviewer,verified" && productKeys === "id,name" && !/Buyer|Browser|Commenter|Spaces|full_name|user_id|email|phone|hidden/i.test(json), `${keys} | ${productKeys}`);
     check("H6 newest first", hl.every((x, i) => i === 0 || new Date(hl[i - 1].created_at) >= new Date(x.created_at)));
 
     // Cap: 25 more reviews with text (one customer, 25 different active products) → at most 24 returned.

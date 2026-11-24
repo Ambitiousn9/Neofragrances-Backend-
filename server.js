@@ -1677,14 +1677,22 @@ app.get("/api/products/:id/reviews", async (req, res) => {
   try {
     // hidden = 0 keeps moderated reviews out of the storefront entirely —
     // neither the row nor its comment text reaches a customer (migration 004).
+    // Explicit columns (2026-11-23): the author's user_id is read for the picture lookup only and is
+    // never sent; the response used to be reviews.*, which exposed every reviewer's account id.
     const [rows] = await pool.query(
-      `SELECT reviews.*, users.full_name FROM reviews
+      `SELECT reviews.id, reviews.product_id, reviews.user_id, reviews.rating, reviews.comment,
+              reviews.is_verified_purchase, reviews.created_at, reviews.updated_at, reviews.hidden, users.full_name
+       FROM reviews
        JOIN users ON reviews.user_id = users.id
        WHERE reviews.product_id = ? AND reviews.hidden = 0
        ORDER BY reviews.created_at DESC, reviews.id DESC`, // id breaks same-second ties: newest first, always
       [req.params.id]
     );
-    res.json(rows);
+    // Pictures only for reviews the storefront actually publishes: a visible review of an active product
+    // (an archived product's reviews are not shown anywhere, so they never carry a picture).
+    const [active] = rows.length ? await pool.query("SELECT id FROM products WHERE id = ? AND deleted_at IS NULL", [req.params.id]) : [[]];
+    const pictures = active.length ? await reviewAuthorAvatars(rows.map(r => r.user_id)) : new Map();
+    res.json(rows.map(({ user_id, ...review }) => ({ ...review, avatar: pictures.get(user_id) || null })));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Could not fetch reviews." });
@@ -1792,6 +1800,36 @@ function reviewerShortName(fullName) {
   return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1].charAt(0)}.` : parts[0];
 }
 
+// ---------- Reviewer pictures on published reviews (migration 012, owner decision 2026-11-23) ----------
+// Only authors who turned on "Show my picture on my published reviews" get one; everyone else (and any
+// failure) gets null and the page shows initials. The picture travels inside the review it belongs to,
+// as a 96 x 96 data: URL: no image URL, no account id, no email, nothing that identifies the account.
+// Callers pass only authors of reviews they are already returning (visible reviews of active products),
+// so a hidden or deleted review never exposes a picture. Returns Map(user_id -> data URL).
+async function reviewAuthorAvatars(userIds) {
+  const ids = [...new Set(userIds.map(Number).filter(id => Number.isInteger(id) && id > 0))];
+  const pictures = new Map();
+  if (!ids.length) return pictures;
+  try {
+    const [versions] = await pool.query("SELECT user_id, updated_at FROM user_avatars WHERE show_on_reviews = 1 AND user_id IN (?)", [ids]);
+    const missing = [];
+    for (const v of versions) {
+      const hit = avatar.cachedReviewThumb(v.user_id, v.updated_at);
+      if (hit) pictures.set(v.user_id, hit); else missing.push(v.user_id);
+    }
+    if (missing.length) {
+      const [rows] = await pool.query("SELECT user_id, image, updated_at FROM user_avatars WHERE show_on_reviews = 1 AND user_id IN (?)", [missing]);
+      for (const r of rows) {
+        const url = await avatar.reviewThumbDataUrl(r.user_id, r.image, r.updated_at);
+        if (url) pictures.set(r.user_id, url);
+      }
+    }
+  } catch (err) {
+    console.error("review pictures unavailable:", err.message); // the reviews still load, with initials
+  }
+  return pictures;
+}
+
 app.get("/api/reviews/highlights", async (req, res) => {
   const ELIGIBLE = `FROM reviews r
                      JOIN products p ON p.id = r.product_id AND p.deleted_at IS NULL
@@ -1801,12 +1839,13 @@ app.get("/api/reviews/highlights", async (req, res) => {
     const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total ${ELIGIBLE}`);
     const pick = Number(total) > REVIEW_HIGHLIGHTS_MAX ? "ORDER BY RAND()" : "ORDER BY r.created_at DESC, r.id DESC";
     const [rows] = await pool.query(
-      `SELECT r.id, r.rating, r.comment, r.is_verified_purchase, r.created_at, u.full_name,
+      `SELECT r.id, r.rating, r.comment, r.is_verified_purchase, r.created_at, r.user_id, u.full_name,
               p.id AS product_id, p.name AS product_name
        ${ELIGIBLE} ${pick} LIMIT ?`,
       [REVIEW_HIGHLIGHTS_MAX]
     );
     rows.sort((a, b) => new Date(b.created_at) - new Date(a.created_at) || b.id - a.id);
+    const pictures = await reviewAuthorAvatars(rows.map(r => r.user_id)); // user_id is used here only, never sent
     res.json({
       total: Number(total),
       reviews: rows.map(r => ({
@@ -1815,6 +1854,7 @@ app.get("/api/reviews/highlights", async (req, res) => {
         comment: r.comment,
         verified: !!r.is_verified_purchase,
         reviewer: reviewerShortName(r.full_name),
+        avatar: pictures.get(r.user_id) || null,
         product: { id: r.product_id, name: r.product_name },
         created_at: r.created_at,
       })),
@@ -2014,11 +2054,16 @@ app.patch("/api/me", requireAuth, async (req, res) => {
 // and the API's same-origin CORP would block a cross-origin <img> anyway). /api/me/* is no-store.
 const avatarUploadLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 20, maxKeys: RATE_LIMIT_MAX_KEYS });
 const avatarDataUrl = (row) => `data:${row.mime};base64,${Buffer.from(row.image).toString("base64")}`;
-const avatarJson = (row) => (row ? { avatar: { dataUrl: avatarDataUrl(row), updatedAt: row.updated_at } } : { avatar: null });
+// showOnReviews (migration 012, owner decision 2026-11-23): the owner's own choice to show this picture
+// beside their published reviews. OFF unless they turn it on.
+const avatarJson = (row) => (row
+  ? { avatar: { dataUrl: avatarDataUrl(row), updatedAt: row.updated_at, showOnReviews: Number(row.show_on_reviews) === 1 } }
+  : { avatar: null });
+const AVATAR_SELECT = "SELECT mime, image, updated_at, show_on_reviews FROM user_avatars WHERE user_id = ?";
 
 app.get("/api/me/avatar", requireAuth, async (req, res) => {
   try {
-    const [rows] = await pool.query("SELECT mime, image, updated_at FROM user_avatars WHERE user_id = ?", [req.user.id]);
+    const [rows] = await pool.query(AVATAR_SELECT, [req.user.id]);
     res.json(avatarJson(rows[0] || null));
   } catch (err) {
     console.error(err);
@@ -2054,8 +2099,8 @@ app.put(
          ON DUPLICATE KEY UPDATE mime = VALUES(mime), image = VALUES(image), width = VALUES(width),
            height = VALUES(height), byte_size = VALUES(byte_size), updated_at = CURRENT_TIMESTAMP`,
         [req.user.id, processed.mime, processed.image, processed.width, processed.height, processed.byteSize]
-      );
-      const [rows] = await pool.query("SELECT mime, image, updated_at FROM user_avatars WHERE user_id = ?", [req.user.id]);
+      ); // show_on_reviews is left as it was: a replaced picture keeps the customer's choice
+      const [rows] = await pool.query(AVATAR_SELECT, [req.user.id]);
       res.json(avatarJson(rows[0] || null));
     } catch (err) {
       console.error(err);
@@ -2063,6 +2108,25 @@ app.put(
     }
   }
 );
+
+// The customer's own switch: show (or stop showing) their saved picture beside their published reviews.
+// Body { showOnReviews: true | false } (a real boolean, nothing else). Only their own row can change;
+// with no saved picture there is nothing to show (404 NO_PICTURE).
+app.put("/api/me/avatar/visibility", requireAuth, async (req, res) => {
+  const value = req.body ? req.body.showOnReviews : undefined;
+  if (typeof value !== "boolean") {
+    return res.status(400).json({ error: "Please choose whether to show your picture on your reviews.", code: "INVALID_VALUE" });
+  }
+  try {
+    const [result] = await pool.query("UPDATE user_avatars SET show_on_reviews = ? WHERE user_id = ?", [value ? 1 : 0, req.user.id]);
+    if (!result.affectedRows) return res.status(404).json({ error: "Add a profile picture first.", code: "NO_PICTURE" });
+    const [rows] = await pool.query(AVATAR_SELECT, [req.user.id]);
+    res.json(avatarJson(rows[0] || null));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Could not save your choice. Please try again.", code: "STORAGE_FAILED" });
+  }
+});
 
 app.delete("/api/me/avatar", requireAuth, async (req, res) => {
   try {
