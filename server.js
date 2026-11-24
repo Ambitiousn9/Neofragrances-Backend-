@@ -30,6 +30,7 @@ const { createRateLimiter, createLoginThrottle } = require("./rate-limit");
 const { securityHeaders } = require("./security-headers");
 const paymentIssues = require("./payment-issues");
 const avatar = require("./avatar"); // loads sharp lazily, on the first upload
+const periods = require("./periods"); // Ghana calendar-day periods for admin comparisons (Phase 2A)
 
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
 
@@ -837,7 +838,11 @@ function allowedNextStatuses(current) {
 }
 
 // ---------- Admin: dashboard summary ----------
+// Phase 2A: ?days=7|30|90|365 adds a "comparison" block (Ghana calendar-day current vs previous
+// period, see periods.js). Without ?days the response is exactly as before; any other value is a 400.
 app.get("/api/admin/summary", requireAdmin, async (req, res) => {
+  const daysParam = periods.parseDays(req.query.days);
+  if (daysParam.error) return res.status(400).json({ error: daysParam.error });
   try {
     const [[products]] = await pool.query(
       `SELECT COUNT(*) AS total,
@@ -893,6 +898,9 @@ app.get("/api/admin/summary", requireAdmin, async (req, res) => {
     const offerStatus = { Active: 0, Scheduled: 0, Expired: 0, Disabled: 0 };
     offerRows.forEach(o => { offerStatus[computeOfferStatus(o)]++; });
     const n = v => Number(v) || 0;
+    const comparison = daysParam.days
+      ? await periods.comparisonFigures((sql, params) => pool.query(sql, params).then(r => r[0]), periods.periodBounds(daysParam.days))
+      : null;
 
     res.json({
       low_stock_threshold: LOW_STOCK_THRESHOLD,
@@ -910,6 +918,7 @@ app.get("/api/admin/summary", requireAdmin, async (req, res) => {
       low_stock_products: lowStock,
       recent_reviews: recentReviews,
       payment_issues: { open: openPaymentIssues },
+      ...(comparison ? { comparison } : {}),
     });
   } catch (err) {
     console.error(err);
@@ -918,36 +927,46 @@ app.get("/api/admin/summary", requireAdmin, async (req, res) => {
 });
 
 // ---------- Admin: reports (real order data only) ----------
+// Phase 2A: the period now starts at 00:00 Africa/Accra (epoch boundary from periods.js) instead
+// of the database's CURDATE(), daily buckets are Accra calendar days, and a "comparison" block
+// (current vs previous period) is added. An unsupported ?days still falls back to 30, as before.
 app.get("/api/admin/reports", requireAdmin, async (req, res) => {
   const days = [7, 30, 90, 365].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
   try {
+    const bounds = periods.periodBounds(days);
+    const since = Math.floor(bounds.current.start / 1000);
+    // Accra calendar day of each order: whole days since the epoch after the Accra offset
+    // (UNIX_TIMESTAMP of a TIMESTAMP column does not depend on the session time zone).
+    const offsetSec = Math.round(periods.accraOffsetMs(bounds.current.start) / 1000);
     const [daily] = await pool.query(
-      `SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day, COUNT(*) AS orders, COALESCE(SUM(total), 0) AS revenue
-         FROM orders WHERE status <> 'Cancelled' AND created_at >= CURDATE() - INTERVAL ? DAY
-        GROUP BY day ORDER BY day`, [days - 1]);
+      `SELECT FLOOR((UNIX_TIMESTAMP(created_at) + ?) / 86400) AS dayn, COUNT(*) AS orders, COALESCE(SUM(total), 0) AS revenue
+         FROM orders WHERE status <> 'Cancelled' AND created_at >= FROM_UNIXTIME(?)
+        GROUP BY dayn ORDER BY dayn`, [offsetSec, since]);
     const itemsJoin = `FROM order_items oi JOIN orders o ON o.id = oi.order_id JOIN products p ON p.id = oi.product_id
-                       WHERE o.status <> 'Cancelled' AND o.created_at >= CURDATE() - INTERVAL ? DAY`;
+                       WHERE o.status <> 'Cancelled' AND o.created_at >= FROM_UNIXTIME(?)`;
     const [products] = await pool.query(
       `SELECT p.id, p.name, p.brand, p.image, (p.deleted_at IS NOT NULL) AS archived,
               SUM(oi.quantity) AS units, SUM(oi.quantity * oi.price_at_purchase) AS revenue
-         ${itemsJoin} GROUP BY p.id ORDER BY units DESC, revenue DESC LIMIT 10`, [days - 1]);
+         ${itemsJoin} GROUP BY p.id ORDER BY units DESC, revenue DESC LIMIT 10`, [since]);
     const [brands] = await pool.query(
       `SELECT p.brand, SUM(oi.quantity) AS units, SUM(oi.quantity * oi.price_at_purchase) AS revenue
-         ${itemsJoin} GROUP BY p.brand ORDER BY revenue DESC LIMIT 10`, [days - 1]);
+         ${itemsJoin} GROUP BY p.brand ORDER BY revenue DESC LIMIT 10`, [since]);
     const [categories] = await pool.query(
       `SELECT p.category, SUM(oi.quantity) AS units, SUM(oi.quantity * oi.price_at_purchase) AS revenue
-         ${itemsJoin} GROUP BY p.category ORDER BY revenue DESC`, [days - 1]);
+         ${itemsJoin} GROUP BY p.category ORDER BY revenue DESC`, [since]);
     const [statuses] = await pool.query(
-      "SELECT status, COUNT(*) AS n FROM orders WHERE created_at >= CURDATE() - INTERVAL ? DAY GROUP BY status", [days - 1]);
+      "SELECT status, COUNT(*) AS n FROM orders WHERE created_at >= FROM_UNIXTIME(?) GROUP BY status", [since]);
     const [[custs]] = await pool.query(
-      "SELECT COUNT(*) AS n FROM users WHERE role = 'customer' AND created_at >= CURDATE() - INTERVAL ? DAY", [days - 1]);
+      "SELECT COUNT(*) AS n FROM users WHERE role = 'customer' AND created_at >= FROM_UNIXTIME(?)", [since]);
+    const comparison = await periods.comparisonFigures((sql, params) => pool.query(sql, params).then(r => r[0]), bounds);
     const num = rows => rows.map(r => ({ ...r, units: Number(r.units) || 0, revenue: Math.round(Number(r.revenue) * 100) / 100, ...(r.orders !== undefined ? { orders: Number(r.orders) } : {}), ...(r.archived !== undefined ? { archived: !!Number(r.archived) } : {}) }));
     res.json({
       days,
-      daily: daily.map(d => ({ day: d.day, orders: Number(d.orders), revenue: Math.round(Number(d.revenue) * 100) / 100 })),
+      daily: daily.map(d => ({ day: new Date(Number(d.dayn) * periods.DAY_MS).toISOString().slice(0, 10), orders: Number(d.orders), revenue: Math.round(Number(d.revenue) * 100) / 100 })),
       top_products: num(products), brands: num(brands), categories: num(categories),
       statuses: Object.fromEntries(statuses.map(s => [s.status, Number(s.n)])),
       new_customers: Number(custs.n) || 0,
+      comparison,
     });
   } catch (err) {
     console.error(err);
