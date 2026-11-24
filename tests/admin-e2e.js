@@ -113,7 +113,8 @@ const BASE_SQL = "SELECT (SELECT COUNT(*) FROM users) u,(SELECT COUNT(*) FROM pr
     check("2. admin signs in through the login form → dashboard", (await ev(`location.pathname`)).endsWith("/admin/dashboard.html"));
     await waitFor(`document.querySelectorAll(".adm-kpi").length >= 8`);
     const summary = await (await fetch(API + "/api/admin/summary", { headers: { Authorization: `Bearer ${tok(ADMIN, "admin")}` } })).json();
-    const kpiText = await ev(`document.querySelector(".adm-kpis").innerText`);
+    // Phase 2B: the dashboard has a period sheet (comparison figures) and the current-only tiles; read every tile.
+    const kpiText = await ev(`[...document.querySelectorAll(".adm-kpi")].map(k => k.innerText).join(" | ")`);
     check("2b. dashboard KPIs show real summary numbers", kpiText.includes(String(summary.products.active)) && kpiText.replace(/,/g, "").includes(summary.orders.revenue.toFixed(2)), kpiText.replace(/\n/g, " | ").slice(0, 160));
     check("2c. 'needs attention' alert for pending orders + low stock list has the test product", (await ev(`document.querySelector(".adm-alerts")?.innerText || ""`)).includes("waiting") && (await ev(`document.body.innerText`)).includes(`M5 Low Amber ${stamp}`));
     check("2d. recent orders link to admin order page", await ev(`!!document.querySelector('a[href="order.html?id=${O1}"]')`));
@@ -442,7 +443,7 @@ const BASE_SQL = "SELECT (SELECT COUNT(*) FROM users) u,(SELECT COUNT(*) FROM pr
     await waitFor(`!!document.querySelector(".adm-kpis")`);
     const rtext = await ev(`document.getElementById("page-root").innerText`);
     check("9. reports: real sales chart + best sellers from today's orders (cancelled excluded)", await ev(`!!document.querySelector("svg.adm-chart rect.bar")`) && rtext.includes(`M5 Rich Oud ${stamp}`));
-    await typeInto("#range", "7");
+    await click('[data-period-days="7"]'); // Phase 2B: period buttons replaced the range <select>
     await waitFor(`location.search.includes("days=7")`);
     for (let t = 0; t < 40 && !lastNet("/api/admin/reports?days=7", "GET"); t++) await sleep(150);
     check("9b. range change reloads (days=7 in URL + request)", (await ev(`location.search`)).includes("days=7") && (lastNet("/api/admin/reports?days=7", "GET") || {}).status === 200);
