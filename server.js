@@ -1179,24 +1179,42 @@ app.patch("/api/admin/products/scent-family", requireAdmin, async (req, res) => 
 });
 
 // ---------- Admin: orders (filtered + paginated) ----------
+// Phase 4C (2026-11-24):
+// D5 — ?from / ?to are Africa/Accra calendar dates, both inclusive. They become epoch boundaries in
+//      Node (periods.accraMidnight: from = 00:00 of that day, to = 00:00 of the NEXT day, exclusive)
+//      and are compared with FROM_UNIXTIME(?), so the result does not depend on the database or host
+//      time zone (the Phase 2A method; no time-zone setting changes). A value that is not a real
+//      calendar date (e.g. 2026-02-30) is ignored, as a malformed one always was.
+// D4 — status_counts use the same search and date filters as the list (but not the status filter,
+//      so every tab shows how many orders it would list). The response shape is unchanged.
+function accraDayBound(value, nextDay) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(adminText(value));
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const probe = new Date(Date.UTC(y, mo - 1, d));
+  if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== mo - 1 || probe.getUTCDate() !== d) return null;
+  return Math.floor(periods.accraMidnight(y, mo, d + (nextDay ? 1 : 0)) / 1000);
+}
+
 app.get("/api/admin/orders", requireAdmin, async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page, 10) || 1);
   const pageSize = Math.min(1000, Math.max(1, parseInt(req.query.pageSize, 10) || 25));
-  const where = [], params = [];
+  const where = [], params = [];        // search + dates (shared by the list and the counts)
   const status = adminText(req.query.status);
-  if (status && status !== "all") {
-    if (!ORDER_STATUSES.includes(status)) return res.status(400).json({ error: "Invalid status filter." });
-    where.push("o.status = ?"); params.push(status);
-  }
+  if (status && status !== "all" && !ORDER_STATUSES.includes(status)) return res.status(400).json({ error: "Invalid status filter." });
   const q = adminText(req.query.q).replace(/^#/, "").slice(0, 100);
   if (q) {
     const like = likePattern(q);
     where.push("(o.id = ? OR u.full_name LIKE ? OR u.email LIKE ? OR o.payment_reference LIKE ?)");
     params.push(/^\d+$/.test(q) ? Number(q) : -1, like, like, like);
   }
-  const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-  if (datePattern.test(adminText(req.query.from))) { where.push("o.created_at >= ?"); params.push(`${req.query.from} 00:00:00`); }
-  if (datePattern.test(adminText(req.query.to))) { where.push("o.created_at <= ?"); params.push(`${req.query.to} 23:59:59`); }
+  const fromSec = accraDayBound(req.query.from, false);
+  const toSec = accraDayBound(req.query.to, true);
+  if (fromSec !== null) { where.push("o.created_at >= FROM_UNIXTIME(?)"); params.push(fromSec); }
+  if (toSec !== null) { where.push("o.created_at < FROM_UNIXTIME(?)"); params.push(toSec); }
+  const countsWhereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  if (status && status !== "all") { where.push("o.status = ?"); params.push(status); }
+  const countsParams = params.slice(0, params.length - (status && status !== "all" ? 1 : 0));
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
   try {
     const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM orders o JOIN users u ON u.id = o.user_id ${whereSql}`, params);
@@ -1211,7 +1229,8 @@ app.get("/api/admin/orders", requireAdmin, async (req, res) => {
          ${whereSql}
         ORDER BY o.created_at DESC, o.id DESC
         LIMIT ? OFFSET ?`, [...params, pageSize, (page - 1) * pageSize]);
-    const [counts] = await pool.query("SELECT status, COUNT(*) AS n FROM orders GROUP BY status");
+    const [counts] = await pool.query(
+      `SELECT o.status, COUNT(*) AS n FROM orders o JOIN users u ON u.id = o.user_id ${countsWhereSql} GROUP BY o.status`, countsParams);
     res.json({
       orders: orders.map(o => ({ ...o, item_count: Number(o.item_count) })),
       total: Number(total), page, pageSize,

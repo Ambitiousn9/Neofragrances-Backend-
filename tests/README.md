@@ -1,11 +1,11 @@
 # Local regression suites
 
-Thirty-three standalone Node test files (no test framework, no shared runner; each
+Thirty-four standalone Node test files (no test framework, no shared runner; each
 file is run on its own):
 
-- **Nineteen database-backed suites.** Each starts its **own** `server.js` on a
+- **Twenty database-backed suites.** Each starts its **own** `server.js` on a
   private port, runs its checks, then deletes every fixture it created and restores
-  stock. **All nineteen are guarded** (since T04, 2026-11-13): each refuses to start
+  stock. **All twenty are guarded** (since T04, 2026-11-13): each refuses to start
   without the isolated-database guard and runs only against an isolated `nf_test_*`
   test database on 127.0.0.1:3308 — never the working `neofragrances` database. See
   "Isolated runs of the fourteen converted suites", "Isolated-database run of
@@ -15,7 +15,9 @@ file is run on its own):
   (storefront roadmap R8), passed 17/17 on 2026-11-16 after the rating-validation fix,
   39/39 after R3 (review integrity, migration 010) and 47/47 after R11 (homepage highlights).
   The nineteenth, `admin-comparisons-tests.js` (admin redesign Phase 2A, 2026-11-24), checks
-  the previous-period comparisons; see "Phase 2A: previous-period comparisons".
+  the previous-period comparisons; see "Phase 2A: previous-period comparisons". The
+  twentieth, `admin-orders-filters-tests.js` (admin redesign Phase 4C, 2026-11-24), checks the
+  orders list's status counts and date filter; see "Phase 4C: orders list filters".
 - **Thirteen database-free suites.** Ten load the real `server.js` with an in-memory fake
   `./db`: `auth-rate-limit-tests.js`, `security-headers-tests.js`,
   `payment-reliability-tests.js`, `payment-issues-tests.js`, `admin-session-tests.js`,
@@ -25,11 +27,22 @@ file is run on its own):
 - **One guard self-test**, `isolated-db-guard-tests.js`, which starts no `server.js`
   and opens no database connection.
 
-**Run the whole set.** The table below lists all thirty-three files. It is easy to run
+**Run the whole set.** The table below lists all thirty-four files. It is easy to run
 only the database-backed suites and forget the fourteen database-free ones (including
 the guard self-test), or the reverse; a regression pass needs both groups.
 
-**Latest results (2026-11-24, admin redesign Phase 2A, backend working tree on `89ed16f`
+**Latest results (2026-11-24, admin redesign Phase 4: backend working tree on `d6f88fb` with
+the Phase 4C `server.js` change to `GET /api/admin/orders` and the new suite, uncommitted;
+frontend working tree on `04134d9` with the Phase 4A/4B changes).** Guarded on
+`nf_test_phase1_20261029` at 127.0.0.1:3308, one suite at a time: `admin-orders-filters-tests.js`
+**26/26**, `admin-api-tests.js` **112/112**, `admin-e2e.js` **100/100**,
+`order-status-history-tests.js` **92/92**. Database-free: `order-status-email-tests.js` 33/33,
+`periods-unit-tests.js` 35/35, `security-headers-tests.js` 43/43, `startup-config-tests.js` 46/46,
+`maintenance-guard-tests.js` 22/22. The working `neofragrances` database was identical before
+and after (`CHECKSUM TABLE` of every table and all auto-increments). The other database-backed
+suites were not re-run for this change.
+
+**Previous results (2026-11-24, admin redesign Phase 2A, backend working tree on `89ed16f`
 with `periods.js` and the Phase 2A `server.js` change, uncommitted; frontend `f73312c`).**
 Guarded on `nf_test_phase1_20261029` at 127.0.0.1:3308, one suite at a time:
 `admin-comparisons-tests.js` **31/31**, `admin-api-tests.js` **112/112**, `admin-e2e.js`
@@ -142,6 +155,7 @@ Previously: **614/614** (2026-10-04), across eleven suites, before
 | `email-normalisation-tests.js` | Email normalisation (G-8, 2026-11-14). Register, login, resend verification and forgot password trim and lower-case the email once (`normalizeEmail`), look accounts up with `LOWER(email)` so an account stored with capitals by older code still matches whatever the column collation, and store new registrations normalised. Checks: the MX lookup uses the normalised domain; the duplicate check and the stored address are normalised; a case/space variant of an account stored with capitals is a 409, and logs in (200); a wrong password is still 401; non-text or blank emails are 400 before any query; a different capitalisation can no longer dodge the resend-verification or forgot-password cooldowns; every users-by-email statement uses `LOWER(email)` and no email reaches the database un-normalised. **Database-free and network-isolated**, same method as `auth-rate-limit-tests.js` (fake `./db` that records every statement, `DB_PORT=1`, outbound `fetch` refused, MX lookups stubbed) | 5091 | — | **18/18** (2026-11-15, P2.4 refresh: run one at a time as documented, with nothing set, on backend `c331501`; no database running; dotenv loaded `.env`, which never overrides the values the suite sets first (`DB_PORT=1`, fake keys)). Earlier: 18/18 (2026-11-14; mutation runs — no lower-casing, the old login SQL, storing the raw input — each fail) |
 | `password-minimum-tests.js` | Password minimum of 8 characters (G-9, 2026-11-14). Registration, password reset and password change share `MIN_PASSWORD_LENGTH = 8`: 7 characters (and 6, the old minimum) are refused with "at least 8 characters" before any database statement, MX lookup or transaction (the reset link stays unused, the hash and token version stay unchanged); exactly 8 characters is accepted on all three routes and stored; registration refuses a password that is not text (number, array, object, boolean) with 400 before any query — previously a number such as 12345678 reached bcrypt and answered 500; login applies no minimum, so an account whose password was set under the old 6-character rule still signs in, and a wrong short password is still 401. A source check confirms one `MIN_PASSWORD_LENGTH = 8` and no literal 6-character rule. **Database-free and network-isolated**, same method as `password-session-tests.js` (fake `./db` with a per-transaction undo log that records every statement, `DB_PORT=1`, outbound `fetch` refused, MX lookups stubbed) | 5092 | — | **17/17** (2026-11-15, P2.4 refresh: run one at a time as documented, with nothing set, on backend `c331501`; no database running; dotenv loaded `.env`, which never overrides the values the suite sets first (`DB_PORT=1`, fake keys)). Earlier: 17/17 (2026-11-14; mutation runs — the minimum back to 6, the register type check removed, a literal 6 left in the reset route — each fail) |
 | `admin-comparisons-tests.js` | Previous-period comparisons (admin redesign Phase 2A, 2026-11-24): `GET /api/admin/summary?days=N` and `GET /api/admin/reports`. Access (401/403); `?days` validation on summary (exactly 7/30/90/365, anything else 400) and the unchanged reports fallback to 30; summary without `?days` keeps exactly its old fields; fixtures placed on, and 1 s either side of, the Africa/Accra calendar-day boundaries (current and previous period, cancelled orders excluded, admins never counted as new customers); average order value; the change block; `first_order_at` / `history` and `first_customer_at` / `customer_history` against the database (an admin older than every customer must not move `first_customer_at`); lifetime and rolling `last_30_days` fields unchanged in meaning; reports' daily series adding up to the comparison; identical figures with the session time zone at +00:00, −08:00, +05:00 and +13:00; revenue following an order's current status. Figures are checked as deltas, so existing rows in the test database do not matter | 5078 | — | **31/31** (2026-11-24, isolated `nf_test_phase1_20261029` on 3308, guarded; test database back to baseline, working database identical). The first run of an earlier version was 23/25 (two test defects: a rounding tolerance on the edge, and MariaDB 10.4 refusing a +14:00 session time zone); the suite then ran 27/27 before the customer-history checks were added |
+| `admin-orders-filters-tests.js` | Orders list filters (admin redesign Phase 4C, 2026-11-24), `GET /api/admin/orders`: **D4** — `status_counts` follow the active search and date filters but deliberately ignore the selected status tab (so each tab shows how many orders it would list), with the response shape unchanged (`orders`, `total`, `page`, `pageSize`, `status_counts` with exactly the five statuses) and each tab's count equal to the `total` that tab returns; **D5** — `?from` / `?to` are inclusive Africa/Accra calendar dates turned into epoch boundaries in Node (`from` = 00:00 Accra, `to` = 00:00 Accra of the next day, exclusive) and compared with `FROM_UNIXTIME(?)`: fixtures sit on the first and last second of a day and one second either side; `from` alone, `to` alone, an impossible (`2026-02-30`) or malformed date (ignored, as before), an unknown status (400), and 401 without a token. The eleven API checks run twice, against a server started with the host clock at UTC+14 (`TZ=Pacific/Kiritimati`) and at UTC−8 (`TZ=America/Los_Angeles`); one more check runs the boundary query with the database session at +00:00, −08:00 and +13:00. Fixtures are isolated by a unique search term, so existing rows do not matter | 5085 | — | **26/26** (2026-11-24, isolated `nf_test_phase1_20261029` on 3308, guarded; test database back to baseline, working database identical). Mutation runs: counts store-wide again (D4) failed 10 checks; day boundaries from the host clock (D5) failed 8 |
 | `periods-unit-tests.js` | Period maths for Phase 2A (`periods.js`): `?days` parsing; current / previous Africa/Accra calendar-day bounds (exact lengths, day / month / leap-year roll-over, the same answer with the host clock in UTC, UTC−8, UTC+5:30 and UTC+14); history coverage; change rules (no caps, no minimum-order threshold, null percent on a zero previous value or incomplete history; order history for revenue / orders / AOV and customer-registration history for new customers, separately); `comparisonFigures` against a fake query function (exact SQL parameters, three queries, epoch boundaries only) including the audit cases A (customers before the first order), B (customers, no orders) and C (orders before the first customer row). **Database-free:** loads only `periods.js`; no server, pool or `.env` | — | — | **35/35** (2026-11-24) |
 | `isolated-db-guard-tests.js` | Self-test of the isolated-database guard (ADMIN-5B, `tests/support/isolated-db-guard.js` and its preload): the opt-in `NF_TEST_MODE`, the `nf_test_*` name rule, the required host / port / server hostname, refusal of non-local hosts, URI strings and SSL configs, the dotenv stub and `.env` block, the identity gate, and the preload reaching child processes through `NODE_OPTIONS` (including a path with spaces). Uses fakes and short `node -e` children; starts no `server.js` and opens no database connection | — | — | **29/29** (2026-11-15, P2.4 refresh: run one at a time as documented, with nothing set, on backend `c331501`; no database running; fakes and short `node -e` children only, no `server.js`, no connection). Earlier: 29/29 (2026-10-29, after the port change to 3308, which added one case; run log kept outside the repo). Earlier: 28/28 (2026-10-17, ADMIN-5B, session transcript only; re-run 28/28 on 2026-10-29 before the change) |
 
@@ -186,6 +200,39 @@ needs nothing set.
   browser's local clock, not Africa/Accra. On a device set outside UTC+0 the chart can be
   one day out against the server's Accra days. Pre-existing frontend behaviour; belongs with
   the dashboard / reports frontend phases.
+
+### Phase 4C: orders list filters (2026-11-24)
+
+Admin redesign Phase 4C changed only `GET /api/admin/orders` in `server.js` (owner-approved
+D4 and D5; no other route, no schema, no migration, no time-zone setting):
+
+- **D4 — filter-aware status counts.** `status_counts` are counted with the same search and
+  date conditions as the list (`orders o JOIN users u`), but without the status condition, so
+  each status tab shows how many orders it would list. The response shape is unchanged.
+- **D5 — Ghana calendar dates.** `?from` and `?to` (`YYYY-MM-DD`, both inclusive) become epoch
+  boundaries in Node with `periods.accraMidnight` (`from` = 00:00 Africa/Accra that day,
+  `to` = 00:00 the next day, exclusive) and are compared with `FROM_UNIXTIME(?)` — the Phase 2A
+  method — instead of the database-time-zone-dependent strings `'YYYY-MM-DD 00:00:00'` /
+  `'… 23:59:59'`. A value that is not a real calendar date is ignored, as a malformed one was.
+
+`admin-orders-filters-tests.js` is guarded like the other database-backed suites: it calls
+`requireIsolation` before dotenv and `db.js` load (a plain `node tests/admin-orders-filters-tests.js`
+refuses and opens no connection), verifies the database identity before any fixture, and starts
+its servers with `startGuardedServer` (port 5085). It creates three users and five orders whose
+names, emails and payment reference carry a unique `Flt<timestamp>` tag, and every list request
+searches for that tag, so rows already in the test database never affect the counts. In
+`finally` it deletes those orders (and any `order_items` / `order_status_history` rows) and users,
+then checks that the user, order, order-item and status-history counts equal the baseline it
+read first. The server is started twice, with `TZ=Pacific/Kiritimati` (UTC+14) and
+`TZ=America/Los_Angeles` (UTC−8), to show that the host clock does not move the day boundaries;
+the database session time zone is only changed on one dedicated connection, which is destroyed
+afterwards, never returned to the pool.
+
+Run (PowerShell, same environment as "Isolated runs of the fourteen converted suites"):
+`node tests\admin-orders-filters-tests.js`. Local limitation: the 3308 database runs at UTC+0,
+so the old string comparison would also have matched the boundary fixtures here; the
+time-zone independence is shown by the host-clock runs, the database-session check and the
+mutation run that computed boundaries from the host clock.
 
 ### Why offer behaviour has its own suite
 
