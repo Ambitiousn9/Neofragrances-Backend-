@@ -1391,13 +1391,18 @@ app.get("/api/admin/customers", requireAdmin, async (req, res) => {
   }
 });
 
+/* Admin redesign Phase 6 (D1, owner decision 2026-11-27): the detail route also
+   answers for ADMINISTRATOR accounts, read-only, with `role`. An admin can place
+   orders and write reviews, and those pages link here; before this they got a
+   404 ("This customer doesn't exist"). The list above stays customers-only, and
+   PATCH .../disabled still refuses administrators (409 CANNOT_DISABLE_ADMIN). */
 app.get("/api/admin/customers/:id", requireAdmin, async (req, res) => {
   const id = positiveIdParam(req, res); if (!id) return;
   try {
     const [rows] = await pool.query(
-      `SELECT id, full_name, email, phone, created_at, auth_provider, disabled_at, disabled_reason,
+      `SELECT id, role, full_name, email, phone, created_at, auth_provider, disabled_at, disabled_reason,
               (email_verified_at IS NOT NULL) AS email_verified
-         FROM users WHERE id = ? AND role = 'customer'`, [id]);
+         FROM users WHERE id = ? AND role IN ('customer', 'admin')`, [id]);
     if (!rows.length) return res.status(404).json({ error: "Customer not found." });
     const [orders] = await pool.query(
       `SELECT o.id, o.total, o.status, o.created_at,

@@ -255,7 +255,11 @@ const call = async (method, url, token, body) => {
     check("customer list excludes admins + has no password data", !r.data.some(c => c.id === ADMIN) && !JSON.stringify(r.data).match(/password|\$2b\$/));
     r = await call("GET", `/api/admin/customers/${CUST}`, tA);
     check("customer details: orders + addresses + counts", r.status === 200 && r.data.orders.length === 2 && r.data.addresses.length === 1 && r.data.total_spent === 470 && !JSON.stringify(r.data).match(/password|\$2b\$/));
-    check("customer details for an admin id → 404", (await call("GET", `/api/admin/customers/${ADMIN}`, tA)).status === 404);
+    check("customer details carry role 'customer'", r.data.role === "customer");
+    // Phase 6 D1 (owner decision 2026-11-27): an admin id is answered read-only with role 'admin' (was 404).
+    r = await call("GET", `/api/admin/customers/${ADMIN}`, tA);
+    check("account details for an admin id → 200, role 'admin', orders list, no password data", r.status === 200 && r.data.role === "admin" && Array.isArray(r.data.orders) && !JSON.stringify(r.data).match(/password|\$2b\$/), JSON.stringify({ s: r.status, role: r.data && r.data.role }));
+    check("account details for a nonexistent id → 404", (await call("GET", "/api/admin/customers/999999999", tA)).status === 404);
 
     /* ---------- reviews ---------- */
     const rv1 = (await q("INSERT INTO reviews (product_id, user_id, rating, comment, is_verified_purchase) VALUES (?, ?, 5, 'Lovely', 1)", [P2, CUST])).insertId;
