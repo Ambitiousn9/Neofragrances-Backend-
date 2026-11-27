@@ -1607,10 +1607,13 @@ async function recalculateProductRating(connection, productId) {
   return { avg_rating: avg, review_count: count };
 }
 
+/* Admin redesign Phase 7 (R1, owner decision 2026-11-27): updated_at is sent so the
+   page can show when a review last changed. It is ON UPDATE CURRENT_TIMESTAMP, so it
+   moves on a customer's edit AND on hide / unhide; the page labels it that way. */
 app.get("/api/admin/reviews", requireAdmin, async (req, res) => {
   try {
     const [rows] = await pool.query(
-      `SELECT r.id, r.rating, r.comment, r.is_verified_purchase, r.hidden, r.created_at,
+      `SELECT r.id, r.rating, r.comment, r.is_verified_purchase, r.hidden, r.created_at, r.updated_at,
               p.id AS product_id, p.name AS product_name, p.brand AS product_brand, p.image AS product_image,
               (p.deleted_at IS NOT NULL) AS product_archived,
               u.id AS customer_id, u.full_name AS customer_name, u.email AS customer_email
@@ -1642,9 +1645,10 @@ app.patch("/api/admin/reviews/:id/hidden", requireAdmin, async (req, res) => {
     const productId = rows[0].product_id;
     await connection.query("UPDATE reviews SET hidden = ? WHERE id = ?", [hidden ? 1 : 0, id]);
     const totals = await recalculateProductRating(connection, productId);
+    const [[changed]] = await connection.query("SELECT updated_at FROM reviews WHERE id = ?", [id]);
     await connection.commit();
     console.warn(`Review ${id} ${hidden ? "HIDDEN" : "UNHIDDEN"} by admin id ${req.user.id}.`);
-    res.json({ success: true, id, hidden, product_id: productId, ...totals });
+    res.json({ success: true, id, hidden, product_id: productId, updated_at: changed.updated_at, ...totals });
   } catch (err) {
     await connection.rollback().catch(() => {});
     console.error(err);

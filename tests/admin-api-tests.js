@@ -268,6 +268,8 @@ const call = async (method, url, token, body) => {
     r = await call("GET", "/api/admin/reviews", tA);
     check("review list with product + customer context", r.status === 200 && r.data.some(x => x.id === rv1 && x.product_name && x.customer_name && x.is_verified_purchase === true));
     check("review list exposes the hidden flag (false by default after migration 004)", r.status === 200 && r.data.find(x => x.id === rv1).hidden === false, JSON.stringify(r.data.find(x => x.id === rv1)?.hidden));
+    // Admin redesign Phase 7 (R1): the list carries updated_at so the page can show "Changed …".
+    check("review list carries created_at and updated_at", r.data.filter(x => x.id === rv1 || x.id === rv2).every(x => !!x.created_at && !!x.updated_at), JSON.stringify(r.data.filter(x => x.id === rv1).map(x => [x.created_at, x.updated_at])));
 
     /* ---------- hide / unhide (Milestone 6 Phase 3) ----------
        Fixtures: rv1 = 5 stars, rv2 = 2 stars, both on product P2, so the
@@ -276,6 +278,8 @@ const call = async (method, url, token, body) => {
     let prow = (await q("SELECT avg_rating, review_count FROM products WHERE id = ?", [P2]))[0];
     const rv2row = (await q("SELECT hidden FROM reviews WHERE id = ?", [rv2]))[0];
     check("hide review → 200 and hidden = 1 in the database", r.status === 200 && r.data.hidden === true && Number(rv2row.hidden) === 1, `${r.status} ${JSON.stringify(r.data)}`);
+    const rv2changed = (await q("SELECT updated_at FROM reviews WHERE id = ?", [rv2]))[0].updated_at;
+    check("hide answers with the review's new updated_at (as stored)", !!r.data.updated_at && new Date(r.data.updated_at).getTime() === new Date(rv2changed).getTime(), JSON.stringify([r.data.updated_at, rv2changed]));
     check("hiding recalculates the product aggregate from VISIBLE reviews only (5.0 / 1)", Number(prow.avg_rating) === 5 && prow.review_count === 1, JSON.stringify(prow));
     r = await call("GET", `/api/products/${P2}/reviews`);
     check("public review list excludes the hidden review", r.status === 200 && !r.data.some(x => x.id === rv2) && r.data.some(x => x.id === rv1), JSON.stringify(r.data.map(x => x.id)));
