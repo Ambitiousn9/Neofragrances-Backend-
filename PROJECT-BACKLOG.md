@@ -767,23 +767,18 @@ Dependencies & risks / Next action.
 - Required: every image used is licensed for this site.
 - Exists: guide images have Unsplash-licence evidence (`images/guide/CREDITS.md`).
   `images/hero/hero-banner.jpg` is owner-supplied, shows other brands' bottles and has no licence record.
-  **Source unknown — licence unverified (recorded 2026-11-20):** four editorial photographs added in frontend
-  commit `04d988c` (2026-11-18): `images/about/about-cinnamon.jpg`, `images/about/about-saffron.jpg`
-  (`about.html`), `images/guide/guide-vanilla.jpg` and `images/guide/guide-lavender.jpg` (`learn.html`).
-  The owner downloaded them from websites that were not recorded; the URLs, website names and download
-  history are no longer available. Their source, creator and licence are unknown. Permission for commercial
-  use, modification or redistribution has **not** been established. They are documented as such in
-  `images/about/CREDITS.md` and `images/guide/CREDITS.md`, which claim no source or licence for them.
-  Both `rebuild` repositories are **public**, so pushing `04d988c` republishes these files.
-- Remains: owner confirmation for the hero image and the product photos. For the four photographs: recover
-  the original source and licence, or replace them, **before launch**. **Unresolved risk:** public
-  redistribution of images with unknown licences (decision D17). Recording the unknown provenance does not
-  grant permission to use or redistribute them.
-- Evidence: 2026-10-13 notes; `CREDITS.md`; final readiness audit 2026-11-20 (no `CREDITS.md` row and no
-  EXIF / XMP / C2PA metadata in the four files).
-- Dependencies & risks: legal exposure; public redistribution of the four unverified photographs.
-- Next action: owner confirmation; owner to recover the four photographs' sources and licences or choose
-  replacements; owner decision D17.
+  **Four editorial photographs** added in frontend commit `04d988c` (2026-11-18): `images/about/about-cinnamon.jpg`,
+  `images/about/about-saffron.jpg` (`about.html`), `images/guide/guide-vanilla.jpg` and
+  `images/guide/guide-lavender.jpg` (`learn.html`). Recorded 2026-11-20 as source unknown, licence unverified.
+  **2026-11-27: the owner states they hold a licence for them** and instructed that they be committed and
+  published (D17 resolved by the owner). The licence documents are held by the owner and are not in the
+  repository; `CREDITS.md` records the owner's statement. The login photograph (`images/login/`, `c933edc`):
+  the owner states they hold a licence from the photographer (2026-11-27).
+- Remains: owner confirmation for the hero image (`hero-banner.jpg`) and the product photos.
+- Evidence: 2026-10-13 notes; `CREDITS.md`; final readiness audit 2026-11-20; owner's statements 2026-11-27.
+- Dependencies & risks: the four photographs and the login photograph rely on the owner's licence statements;
+  the licence documents should be kept by the owner.
+- Next action: owner confirmation for the hero image and product photos.
 
 **P3.8 — Shop by Scent Family** · *COMPLETE (Local)*
 - Required: four primary families (floral, amber, fresh, woody), admin-controlled classification, an honest
@@ -1047,12 +1042,12 @@ Dependencies & risks / Next action.
   rules and the `404.html` meta tag (owner-approved). `fonts/README.md` and `fonts/ITF-FFL-2.0.txt` (licence text)
   are in the repository. Tests: `tests/typography-stardom-tests.js` 17/17 (8/8 mutations); O4 in both
   security-header suites expects `'self'`.
-- **The font file is not in either repository** (decision D18, option C): the ITF Free Font License v2.0 §02
-  forbids making the font available through a public repository, and both `rebuild` repositories are public.
-  Locally, `fonts/stardom` is a junction to the owner's original download, excluded through `.git/info/exclude`.
-- Remains: resolve D18. Until then, a deployment of this code requests a font file that is not there (one
-  failed request per page, 10 references) and the headings fall back to Fraunces.
-- Next action: owner decision D18 before staging (P7) or launch.
+- **2026-11-27: D18 resolved by the owner.** The owner states they hold a licence for this use and instructed that
+  the font be committed. `fonts/stardom/Stardom-Regular.woff2` (official file, unmodified, SHA-256 `ba5dd10a…`) is
+  now tracked; the local junction and the `.git/info/exclude` entry were removed. `typography-stardom-tests.js` L1
+  now requires that this is the only font file and that it matches the official SHA-256; `fonts/README.md`
+  records the owner's statement.
+- Next action: none (deployment will serve the font from the site itself).
 
 **P3.19 — Design Stage 3.1: accessible product cards** · *COMPLETE (Local)*
 - Exists: frontend `a2b88b8` (2026-11-21, after the owner's iPhone test). Product cards no longer carry
@@ -1558,8 +1553,8 @@ Dependencies & risks / Next action.
 | D15 | ~~Scrolling reviews: minimum genuine-review threshold and display location (P3.14 / R11)~~ — **resolved 2026-11-16**: minimum 3 (0 hidden, 1–2 static, 3+ moving), existing homepage position, all ratings, visible Pause/Play | — | — |
 | D16 | ~~How the QA-001 test checkout was run (device and address) (P2.6)~~ — **resolved**: the owner confirmed an iPhone at `http://172.20.10.3:5500`; QA-001 fixed in `77c3e8b` and verified with order #527 on 2026-11-14 | — | — |
 | B3 | ~~Running local API can't be restarted from a non-elevated session (P0.6)~~ — **resolved**: the API was restarted with the LAN origin at 09:19 on 2026-11-14 and confirmed healthy at 11:43 | — | — |
-| D17 | Four editorial photographs with unknown source and unverified licence (`about-cinnamon.jpg`, `about-saffron.jpg`, `guide-vanilla.jpg`, `guide-lavender.jpg`; frontend `04d988c`): recover sources and licences, replace them, or knowingly accept the risk of publishing them, including in the public `rebuild` repositories (P3.7) | Public push of `04d988c`; launch | Owner |
-| D18 | Stardom font hosting: the ITF Free Font License v2.0 §02 forbids making the font available through a public repository, and both `rebuild` repositories are public. Interim option C (2026-11-21): the font stays local only and is never committed, pushed or deployed (P3.18). A lasting answer is needed, for example private repositories, written permission from ITF, or a different font | Staging and launch with Stardom headings (without it, Fraunces is shown) | Owner |
+| D17 | ~~Four editorial photographs with unknown source and unverified licence~~ — **RESOLVED by the owner 2026-11-27:** the owner states they hold a licence for `about-cinnamon.jpg`, `about-saffron.jpg`, `guide-vanilla.jpg` and `guide-lavender.jpg` (frontend `04d988c`) and instructed that they be published; recorded in `CREDITS.md` (P3.7) | — | Owner (decided) |
+| D18 | ~~Stardom font hosting~~ — **RESOLVED by the owner 2026-11-27:** the owner states they hold a licence for this use and instructed that the font be committed; `fonts/stardom/Stardom-Regular.woff2` is tracked, unmodified (P3.18) | — | Owner (decided) |
 
 ---
 
@@ -1600,14 +1595,9 @@ Nothing here may be invented; each item waits for the owner.
 - **Privacy Policy and Terms** — full text or approval (P4.2).
 - **Product photos** for the 26 products without an image, plus licence confirmation (P3.6, P3.7).
 - **Hero image licence** (`images/hero/hero-banner.jpg`) (P3.7).
-- **Editorial photograph sources and licences** for `about-cinnamon.jpg`, `about-saffron.jpg`, `guide-vanilla.jpg`
-  and `guide-lavender.jpg` (source unknown, licence unverified, 2026-11-20), or replacement images (P3.7, D17).
-- **Stardom font hosting decision** — how the font can reach the live site within its licence (D18, P3.18).
-- **Login page photograph record** (added 2026-11-27) — `images/login/` (frontend `c933edc`, 2026-11-24) was
-  supplied by the owner as `background.jpeg`; the owner confirmed the right to use it, but its source and the
-  licence or permission that covers it are not yet recorded (`images/login/CREDITS.md`, "To do before launch").
-  It shows other houses' bottles with legible names (Amouage, Clive Christian, House of Sillage). It is in the
-  unpushed frontend commits, and both `rebuild` repositories are public.
+- ~~Editorial photographs, Stardom font, login photograph~~ — **resolved by the owner 2026-11-27** (D17, D18 and
+  the login photo record): the owner states they hold licences for all of them; recorded in `CREDITS.md` and
+  `fonts/README.md`.
 - **Product descriptions and fragrance notes** (P4.3).
 - **Scent-family research** — owner browser checks of reference sites; batch 2 approval (P4.4).
 - ~~**Maceration copy** for the Fragrance Guide (P4.5).~~ — **supplied and approved 2026-11-14**, with the owner's
@@ -1706,8 +1696,8 @@ Per-suite detail: `tests/README.md` (some rows stale — P2.4).
    - ~~`engines` to Node ≥ 20.9 for `sharp`~~ — **done 2026-11-27**; Render must match (P7.2);
    - ~~backlog brought up to date (P3.15, P3.20, P5.1 with 011/012, ledger, P7.2, sections 7–8)~~ — **done 2026-11-27**;
    - ~~the full guarded regression on the final code~~ — **done 2026-11-27, all 25 suites green** (section 8);
-   - owner decisions before a public push: D17 (four photos), D18 (Stardom), the login photograph record
-     (section 7). Unpushed: frontend 54 commits, backend 16 (as of the 2026-11-17 fetch).
+   - ~~owner decisions before a public push: D17, D18, the login photograph record~~ — resolved by the owner
+     2026-11-27 (licences held by the owner). Unpushed: frontend 56 commits, backend 21 (2026-11-27).
 1. **Local hygiene:**
    - browser check of LAN access on laptop and iPhone (P0.6; the API side was confirmed at 11:43 on 2026-11-14);
    - **copy the database backups off this machine** (P0.3);
