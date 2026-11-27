@@ -938,7 +938,13 @@ Dependencies & risks / Next action.
 - Next action: commit with owner approval; then the release path (P6.6, Phase 7).
 - Marked COMPLETE (Local) on 2026-11-17 after every required regression check passed (owner instruction).
 
-**P3.15 — R9 / ACCT-AV-01: customer profile-picture management** · *BUILT (Local, uncommitted — awaiting owner review and iPhone test)*
+**P3.15 — R9 / ACCT-AV-01: customer profile-picture management** · *COMPLETE (Local)*
+- **Status update 2026-11-27:** committed locally after the owner's iPhone tests — backend `f6bc525`
+  (2026-11-23, API, migration 011, `sharp` 0.35.5) and `e48cb07` (2026-11-24, opt-in "show my picture on my
+  reviews", migration 012); frontend `4a97dce` (2026-11-23) and `78bca9d` (2026-11-24, review cards with reviewer
+  pictures). Not pushed. Migrations 011 and 012 are LOCAL ONLY (section 5, P5.1). `sharp` 0.35.5 needs
+  **Node 20.9 or newer**, so `package.json` `engines` is `>=20.9.0` (2026-11-27) and Render must run Node ≥ 20.9
+  (P7.2).
 - **Owner-approved planned feature** (storefront roadmap **R9**, recorded 2026-11-15). Not an optional suggestion.
 - Required:
   - customers can upload a profile picture, preview it before saving, change or replace it, and remove it, from
@@ -1025,7 +1031,8 @@ Dependencies & risks / Next action.
     each printed exactly one email with the right wording and links; #528 Delivered → Pending printed none;
   - guarded suites on `nf_test_phase1_20261029@AMBITIOUS:3308`, one at a time: `admin-api-tests.js` 112/112,
     `order-status-history-tests.js` 92/92, `admin-e2e.js` 98/98 (all exit 0; working database unchanged; test
-    database left with 0 orders); evidence in `NeoFragrances-DB-Validation7-guarded-*`.
+    database left with 0 orders); evidence in `NeoFragrances-DB-Validation
+7-guarded-*`.
 - Remains: real delivery through SendGrid can only be checked on staging (P7) or production.
 - Dependencies & risks: SendGrid configuration in production (P7.2); P4.2 legal review covers the Privacy Policy text.
 - Next action: none locally; release with the rest of the rebuild (P6.6).
@@ -1058,6 +1065,37 @@ Dependencies & risks / Next action.
   dark and reduced motion; guarded `offers-behaviour` 44/44, `restore-app-verify` 34/34, `e2e-checkout` 36/36.
 - Remains: keyboard parity needs `:has()` (Safari 15.4+, Chrome 105+); older browsers keep the normal focus rings.
 - Next action: none locally; release with the rest of the rebuild (P6.6).
+
+**P3.20 — Admin portal redesign (Phases 1A–10, G1, toast fix)** · *COMPLETE (Local)*
+- Owner brief 2026-11-24: "Luxury x Modern SaaS hybrid", balanced density. Each phase was a read-only audit, an
+  owner-approved plan, a build with tests, the owner's iPhone check, then a local commit. Nothing pushed.
+- Exists (frontend / backend commits):
+  - **1A** shell: grouped navigation, collapsible icon rail, account menu, Lucide icons — `47456ca` / `89ed16f`;
+    login refinement `d81fead`; **1B** shared components — `4cb4f23`; chart-defect fix — `f73312c`.
+  - **2A** previous-period comparisons on Ghana calendar days (`periods.js`, `?days` on summary/reports) —
+    backend `9bfec18`; **2B** comparison UI on Dashboard and Reports — `b16d56f` / `d6f88fb`.
+  - **3** Reports polish (stale-response guard, partial months, clearer revenue labels) — `04134d9`.
+  - **4** Orders and order detail (honest delivery-fee and email wording; 4C counts follow filters, Ghana-day
+    date filter) — `ab1beae` / `d20e3d8`.
+  - **5** Products / Inventory / Scent families (stock edits as adjustments, offer-price warning) — `6a583fb`;
+    **G1** ask before leaving Inventory with unsaved stock changes — `20bdaf5`.
+  - **6** Customers (admin accounts open read-only on the customer page: `GET /api/admin/customers/:id` answers
+    for role `admin` with `role`) — `7e16292` / `a1889d9`.
+  - **7** Reviews ("Changed" dates: the list sends `updated_at`) — `8d99306` / `79e5996`.
+  - **8** Special offers (Ghana time, overlap warnings, phone "More" menu) — `213cc31`.
+  - **9** Coupons (Ghana time, used-coupon and 100% notes, confirmations) — `bb4ba32`.
+  - **10** Payment issues (Ghana-day date filter in `payment-issues.js`, list `needs_review`) — `c82e2f1` / `0cf6e9b`.
+  - **Toast fix**: admin toasts announced to screen readers, errors 6 s, taps pass through, clear of an open
+    drawer's footer — `fe5d191`.
+- Conventions now in the admin: every offer, coupon and payment-issue time is shown and entered in Ghana time
+  (`Africa/Accra`, GMT) whatever the device's zone; server date filters use Ghana calendar days as epoch bounds
+  with `FROM_UNIXTIME(?)` (no session-time-zone dependence); no page-wide live regions on `#page-root`.
+- Tests: each phase added a frontend suite (`admin-*-polish-tests.js`, `admin-toast-tests.js`, …; frontend
+  68 suites 1701/1701 on 2026-11-27) and mutation checks; backend added `admin-comparisons-tests.js`,
+  `admin-orders-filters-tests.js`, `admin-payment-issues-filters-tests.js` (guarded) and extended
+  `admin-api-tests.js` / `payment-issues-tests.js`. Details in both `tests/README.md` files.
+- No migration: none of the admin phases changed the schema.
+- Remains: the full guarded regression on the final code (section 8); release with the rest of the rebuild (P6.6).
 
 ### Phase 4 — Content completion
 *Objective: every customer-facing page carries real, owner-approved information.*
@@ -1174,7 +1212,10 @@ Dependencies & risks / Next action.
 ### Phase 5 — Database release preparation
 *Objective: production TiDB can receive the rebuild safely and reversibly.*
 
-**P5.1 — Apply migrations 002–010 to production** · *BLOCKED (P5.2, P5.3, P6.6)* — NOT STARTED
+**P5.1 — Apply migrations 002–012 to production** · *BLOCKED (P5.2, P5.3, P6.6)* — NOT STARTED
+- **Update 2026-11-27:** migrations 011 (`user_avatars`, P3.15) and 012 (`user_avatars.show_on_reviews`) were
+  added on 2026-11-23/24 and are applied LOCAL ONLY; they join 002–010 in this task (the code that uses them is in
+  the unpushed backend commits `f6bc525` and `e48cb07`).
 - Required: the rebuild's schema in production, in order, each verified.
 - Exists: all nine applied and verified **locally only**; each file carries pre-checks, verification and rollback.
   (010, added 2026-11-16 for P1.19, has a duplicate pre-check that must pass on production review data.)
@@ -1336,7 +1377,9 @@ Dependencies & risks / Next action.
   - `JWT_SECRET` (32+ characters), and a different `PAYMENT_SIGNING_SECRET` (32+);
   - `CORS_ORIGINS` and/or `FRONTEND_URL` set to the Netlify origin;
   - `SENDGRID_API_KEY` / `SENDGRID_FROM_EMAIL`, `GOOGLE_CLIENT_ID`, `PAYSTACK_SECRET_KEY`;
-  - `PAYSTACK_API_BASE` left unset.
+  - `PAYSTACK_API_BASE` left unset;
+  - **Node 20.9 or newer** (added 2026-11-27): `sharp` 0.35.5 (profile pictures, P3.15) requires it, and
+    `package.json` `engines` says `>=20.9.0`; a host on Node 18 would fail to install the server.
 - Exists:
   - the rules are enforced by `config-check.js` (P1.2);
   - locally, email runs with `DEV_EMAIL_LOG=true` and no SendGrid: verification works, but links are printed
@@ -1452,6 +1495,8 @@ Dependencies & risks / Next action.
 | 008 | `008_products_scent_family.sql` | `products.scent_family` | Applied 2026-10-10 | — | **Not applied** |
 | 009 | `009_payment_issues.sql` | `payment_issues` | Applied 2026-10-17 | — | **Not applied** |
 | 010 | `010_reviews_one_per_customer.sql` | UNIQUE `reviews` (product_id, user_id) (P1.19 / R3) | Applied 2026-11-16 (test DB, then working DB; pre-check 0 duplicates) | — | **Not applied** |
+| 011 | `011_user_avatars.sql` | `user_avatars` (customer profile pictures, P3.15 / D14) | Applied 2026-11-23 (test DB and working DB, after a backup dump) | — | **Not applied** |
+| 012 | `012_user_avatars_show_on_reviews.sql` | `user_avatars.show_on_reviews` (opt-in, OFF by default) | Applied 2026-11-24 (working and test DB, after dumps) | — | **Not applied** |
 
 - **Local check (2026-11-14):** `information_schema` on the working database has every object from 002–009.
 - **Production:** none of 002–009 is applied, so **no feature that depends on them is production-ready**:
@@ -1460,8 +1505,8 @@ Dependencies & risks / Next action.
 - **010** (2026-11-16) was applied locally after backup dumps (`NeoFragrances-DB-Backups\pre-010-reviews-20261116-165517`);
   the working database's data was identical afterwards (only the index added). Like 002–009 it is not in production.
 - **Not yet written** (candidates; each needs a decision first): `learn_articles` (P3.2), order
-  subtotal/discount/shipping and an address snapshot (P1.18), a migration ledger (P5.4), a customer
-  profile-picture column (P3.15). The next free number is 011.
+  subtotal/discount/shipping and an address snapshot (P1.18), a migration ledger (P5.4). (The profile-picture
+  candidate became 011 and 012.) The next free number is 013.
 
 ---
 
@@ -1533,6 +1578,11 @@ Nothing here may be invented; each item waits for the owner.
 - **Editorial photograph sources and licences** for `about-cinnamon.jpg`, `about-saffron.jpg`, `guide-vanilla.jpg`
   and `guide-lavender.jpg` (source unknown, licence unverified, 2026-11-20), or replacement images (P3.7, D17).
 - **Stardom font hosting decision** — how the font can reach the live site within its licence (D18, P3.18).
+- **Login page photograph record** (added 2026-11-27) — `images/login/` (frontend `c933edc`, 2026-11-24) was
+  supplied by the owner as `background.jpeg`; the owner confirmed the right to use it, but its source and the
+  licence or permission that covers it are not yet recorded (`images/login/CREDITS.md`, "To do before launch").
+  It shows other houses' bottles with legible names (Amouage, Clive Christian, House of Sillage). It is in the
+  unpushed frontend commits, and both `rebuild` repositories are public.
 - **Product descriptions and fragrance notes** (P4.3).
 - **Scent-family research** — owner browser checks of reference sites; batch 2 approval (P4.4).
 - ~~**Maceration copy** for the Fragrance Guide (P4.5).~~ — **supplied and approved 2026-11-14**, with the owner's
@@ -1547,6 +1597,13 @@ Nothing here may be invented; each item waits for the owner.
 ---
 
 ## 8. Test status
+
+**Release check 2026-11-27 (read-only, final local code: frontend `fe5d191`, backend `0cf6e9b`):** frontend
+68 suites 1701/1701; backend database-free 14 suites 530/530; `node --check` on all 171 tracked scripts; 766 local
+references checked with exact case, only the 10 Stardom references missing (D18, expected). Guarded suites run on
+the final code: `admin-e2e.js` 100/100 and `admin-payment-issues-filters-tests.js` 20/20. **The full guarded
+regression (22 database-backed suites) has not been run on the final code**; the others last ran during the admin
+phases or earlier. Do one full pass, one suite at a time, before any push.
 
 **Last full guarded regression: 2026-11-13** — 817/817 across all 17 database-backed suites (816/817 in the first pass; the one failure was a test expectation, corrected in `98bbaa5` and re-run 62/62), one at a time, on
 `nf_test_phase1_20261029` at 127.0.0.1:3308. The working database was unchanged.
@@ -1605,6 +1662,12 @@ Per-suite detail: `tests/README.md` (some rows stale — P2.4).
 
 ## 9. Prioritised next actions
 
+0. **Release check follow-ups (2026-11-27):**
+   - ~~`engines` to Node ≥ 20.9 for `sharp`~~ — **done 2026-11-27**; Render must match (P7.2);
+   - ~~backlog brought up to date (P3.15, P3.20, P5.1 with 011/012, ledger, P7.2, sections 7–8)~~ — **done 2026-11-27**;
+   - the full guarded regression on the final code (section 8);
+   - owner decisions before a public push: D17 (four photos), D18 (Stardom), the login photograph record
+     (section 7). Unpushed: frontend 54 commits, backend 16 (as of the 2026-11-17 fetch).
 1. **Local hygiene:**
    - browser check of LAN access on laptop and iPhone (P0.6; the API side was confirmed at 11:43 on 2026-11-14);
    - **copy the database backups off this machine** (P0.3);
