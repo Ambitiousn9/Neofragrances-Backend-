@@ -1382,7 +1382,14 @@ Dependencies & risks / Next action.
   repository root).
 - Evidence: `js/main.js` lines 35–39; 53 `_headers` rules with the production `connect-src`.
 - Dependencies & risks: P6.6 (decided: route A).
-- Next action: owner approval of the staging API-origin change; owner creates the staging services.
+- **2026-11-27: staging API-origin change BUILT (Local, frontend, uncommitted at the time of writing),** on the
+  owner's instruction with the planned names: the exact hostname `neofragrances-staging.netlify.app` →
+  `https://neofragrances-server-staging.onrender.com` in `js/main.js` and `maintenance.html`; both APIs in every
+  `connect-src` (`_headers` 53 rules, `404.html`); maintenance script hash refreshed. Frontend
+  `tests/staging-api-tests.js` 8/8 (8 mutations caught), 69 suites 1710/1710. If the services get other
+  addresses, change the three constants in both files and the `connect-src` entries.
+- Next action: the owner creates the staging services (ideally with the planned names) and confirms the exact
+  addresses.
 
 **P7.2 — Render and Netlify environment configuration** · *NOT STARTED*
 - Required: on Render —
