@@ -3866,9 +3866,13 @@ app.get("/api/admin/payment-issues", requireAdmin, async (req, res) => {
         LIMIT ? OFFSET ?`, [...f.params, f.pageSize, (f.page - 1) * f.pageSize]);
     const [counts] = await pool.query("SELECT status, COUNT(*) AS n FROM payment_issues GROUP BY status");
     const count = s => Number((counts.find(c => c.status === s) || {}).n || 0);
+    // Admin redesign Phase 10 (10B): how many issues need review across ALL issues (resolved by hand,
+    // yet an order exists for the payment) — the same rule as manual_resolution_conflict per row.
+    const [[review]] = await pool.query("SELECT COUNT(*) AS n FROM payment_issues pi WHERE pi.status = 'resolved' AND pi.resolution IS NOT NULL AND pi.resolution <> 'settled' AND EXISTS (SELECT 1 FROM orders o WHERE o.payment_reference = pi.payment_reference)");
     res.json({
       issues: rows.map(shapePaymentIssue), total: Number(total), page: f.page, pageSize: f.pageSize,
       status_counts: { open: count("open"), resolved: count("resolved") },
+      needs_review: Number(review.n) || 0,
     });
   } catch (err) {
     console.error("payment issues list failed:", err.code || err.message);

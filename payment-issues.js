@@ -12,6 +12,8 @@
 // the settlement result alone. Nothing in this module can create an order, change
 // stock or mark anything paid — only settlePayment() does that.
 
+const periods = require("./periods");
+
 const CATEGORIES = ["settlement_blocked", "integrity_mismatch", "settlement_error", "unverified_charge"];
 const EVIDENCE = ["signed_webhook", "paystack_verified"];
 const SOURCES = ["callback", "webhook", "admin_retry"];
@@ -259,6 +261,17 @@ async function recordFromSettlement(db, reference, result, { source, signedWebho
 }
 
 /* ---------- admin list filters ---------- */
+// Epoch seconds of 00:00 Africa/Accra on a YYYY-MM-DD date (or on the day after, for an inclusive
+// "to"). null for an impossible date. Same rule as accraDayBound() in server.js (Phase 4C).
+function accraDayStartSec(value, nextDay) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const probe = new Date(Date.UTC(y, mo - 1, d));
+  if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== mo - 1 || probe.getUTCDate() !== d) return null;
+  return Math.floor(periods.accraMidnight(y, mo, d + (nextDay ? 1 : 0)) / 1000);
+}
+
 // Returns { error, field } or { where: "...", params: [...], page, pageSize, status }.
 // Conditions are always appended in this fixed order: status, category, evidence,
 // from, to, reference search.
@@ -283,15 +296,24 @@ function parseListQuery(query = {}) {
     if (!EVIDENCE.includes(evidence)) return { error: "Invalid evidence filter.", field: "evidence" };
     where.push("pi.evidence = ?"); params.push(evidence);
   }
+  // Admin redesign Phase 10 (PI1, 2026-11-27): ?from / ?to are inclusive Africa/Accra calendar
+  // dates turned into epoch boundaries here, in Node, and compared with FROM_UNIXTIME(?) — the
+  // Phase 2A / 4C method — so neither the host's nor the database session's time zone can move
+  // them (string literals like "2026-11-10 00:00:00" were read in the session time zone).
+  // "to" is exclusive at the next Accra midnight. An impossible date (2026-02-31) is refused.
   const datePattern = /^\d{4}-\d{2}-\d{2}$/;
   const from = str(q.from), to = str(q.to);
   if (from) {
     if (!datePattern.test(from)) return { error: "From date must be YYYY-MM-DD.", field: "from" };
-    where.push("pi.last_seen_at >= ?"); params.push(`${from} 00:00:00`);
+    const start = accraDayStartSec(from, false);
+    if (start === null) return { error: "From date isn't a real date.", field: "from" };
+    where.push("pi.last_seen_at >= FROM_UNIXTIME(?)"); params.push(start);
   }
   if (to) {
     if (!datePattern.test(to)) return { error: "To date must be YYYY-MM-DD.", field: "to" };
-    where.push("pi.last_seen_at <= ?"); params.push(`${to} 23:59:59`);
+    const end = accraDayStartSec(to, true);
+    if (end === null) return { error: "To date isn't a real date.", field: "to" };
+    where.push("pi.last_seen_at < FROM_UNIXTIME(?)"); params.push(end);
   }
   const ref = str(q.q);
   if (ref) {

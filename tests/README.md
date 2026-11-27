@@ -1,11 +1,11 @@
 # Local regression suites
 
-Thirty-four standalone Node test files (no test framework, no shared runner; each
+Thirty-five standalone Node test files (no test framework, no shared runner; each
 file is run on its own):
 
-- **Twenty database-backed suites.** Each starts its **own** `server.js` on a
+- **Twenty-one database-backed suites.** Each starts its **own** `server.js` on a
   private port, runs its checks, then deletes every fixture it created and restores
-  stock. **All twenty are guarded** (since T04, 2026-11-13): each refuses to start
+  stock. **All twenty-one are guarded** (since T04, 2026-11-13): each refuses to start
   without the isolated-database guard and runs only against an isolated `nf_test_*`
   test database on 127.0.0.1:3308 — never the working `neofragrances` database. See
   "Isolated runs of the fourteen converted suites", "Isolated-database run of
@@ -17,7 +17,10 @@ file is run on its own):
   The nineteenth, `admin-comparisons-tests.js` (admin redesign Phase 2A, 2026-11-24), checks
   the previous-period comparisons; see "Phase 2A: previous-period comparisons". The
   twentieth, `admin-orders-filters-tests.js` (admin redesign Phase 4C, 2026-11-24), checks the
-  orders list's status counts and date filter; see "Phase 4C: orders list filters".
+  orders list's status counts and date filter; see "Phase 4C: orders list filters". The
+  twenty-first, `admin-payment-issues-filters-tests.js` (admin redesign Phase 10, 2026-11-27),
+  checks the payment-issues list's Ghana-day date filter and `needs_review`; see "Phase 10:
+  payment issues list".
 - **Thirteen database-free suites.** Ten load the real `server.js` with an in-memory fake
   `./db`: `auth-rate-limit-tests.js`, `security-headers-tests.js`,
   `payment-reliability-tests.js`, `payment-issues-tests.js`, `admin-session-tests.js`,
@@ -27,11 +30,20 @@ file is run on its own):
 - **One guard self-test**, `isolated-db-guard-tests.js`, which starts no `server.js`
   and opens no database connection.
 
-**Run the whole set.** The table below lists all thirty-four files. It is easy to run
+**Run the whole set.** The table below lists all thirty-five files. It is easy to run
 only the database-backed suites and forget the fourteen database-free ones (including
 the guard self-test), or the reverse; a regression pass needs both groups.
 
-**Latest results (2026-11-27, admin redesign Phase 7 (Reviews): backend working tree on
+**Latest results (2026-11-27, admin redesign Phase 10 (Payment issues): backend working tree on
+`79e5996` with the Phase 10 changes to `payment-issues.js` (`parseListQuery`) and `server.js`
+(`GET /api/admin/payment-issues` adds `needs_review`), uncommitted; frontend working tree on
+`bb4ba32` with the Phase 10 page changes).** New guarded `admin-payment-issues-filters-tests.js`
+**20/20** on `nf_test_phase1_20261029` (host clock at UTC+14 and UTC-8, database session at
++00:00 / -08:00 / +13:00). All fourteen database-free files passed, including
+`payment-issues-tests.js` **89/89** (U7 updated for the new WHERE text; U7b–U7d, AD2b and RC8b
+new). The working `neofragrances` database was identical before and after.
+
+**Previous results (2026-11-27, admin redesign Phase 7 (Reviews): backend working tree on
 `a1889d9` with the Phase 7 `server.js` change, uncommitted; frontend working tree on `7e16292`
 with the Phase 7 Reviews changes).** `GET /api/admin/reviews` now sends each review's
 `updated_at`, and `PATCH /api/admin/reviews/:id/hidden` answers with the review's new
@@ -169,6 +181,7 @@ Previously: **614/614** (2026-10-04), across eleven suites, before
 | `security-headers-tests.js` | API security headers (Roadmap Task 4, backend Phase A, `security-headers.js`): `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, the API CSP, COOP, CORP and `X-DNS-Prefetch-Control` on successful, private, CORS-preflight, malformed-JSON, 404, 429 and maintenance-503 responses; `X-Powered-By` absent; HSTS (`max-age=86400`) only when `X-Forwarded-Proto` says HTTPS; `Cache-Control: no-store` on the private route groups (`/api/me`, `/api/my-orders`, `/api/addresses`, `/api/wishlist`, `/api/admin/*`, `/api/payments/*`, case-insensitive, whole segments) and never on public catalogue routes; CORS and both rate limits unchanged. Express's default 404 handler replaces the CSP with its own `default-src 'none'` on the page it writes; the suite asserts that real value. Since G-7 (2026-11-13) malformed JSON is answered by the app's JSON error handler instead (400 `INVALID_JSON`, the API's own CSP, no stack trace — I15b/I16b). **Database-free**, same method as `auth-rate-limit-tests.js` (fake `./db`, `DB_PORT=1`, outbound `fetch` and MX lookups refused) | 5080 | — | **43/43** (2026-11-15, P2.4 refresh: run one at a time as documented, with nothing set, on backend `c331501`; no database running; dotenv loaded `.env`, which never overrides the values the suite sets first (`DB_PORT=1`, fake keys)). Earlier: 43/43 (2026-11-13, after G-7: I15/I16 now expect the API's own headers and I15b/I16b a JSON `INVALID_JSON` body; `.env` blocked). Earlier: 41/41 (2026-10-15; re-run 41/41 on 2026-10-17 after migration 009 was applied locally, with `.env` blocked — in-memory database mock) |
 | `payment-reliability-tests.js` | Payment reliability, Stage A (PI-01 / PI-02 / PI-07): Paystack verification classified as success / pending (`pending`, `ongoing`, `processing`, `queued`) / failed (`failed`, `abandoned`, `reversed`) / temporary (timeout, network reset, HTTP 404 / 429 / 5xx, invalid JSON, malformed or unrecognised answers); the callback's 201 / 200 / 202 `PAYMENT_PENDING` / 400 / 503 `PAYMENT_VERIFY_UNAVAILABLE` / 409 / 500 `SETTLEMENT_ERROR` answers; the webhook's 200 vs 503 / 500 retry policy (duplicate, pending, outage then recovery, DB failure, definitive failure, bad signature, unrelated event); every integrity check (reference, currency, amount, signed snapshot, other customer); rollback + lock release on a DB failure; the 10 s verify and 15 s initialize timeouts (really waited, in parallel); and `neofragrances-frontend/js/payment-result.js` in a vm sandbox (bag cleared only on a confirmed order, bounded pending re-checks, never invited to pay again while uncertain). **Database-free and network-isolated:** an in-memory fake `./db` with real transaction rollback, `DB_PORT=1`, a mock Paystack on 127.0.0.1:5082 with a fake key, every other outbound request refused. Takes about 20 s. Since QA-001 (2026-11-14) it also checks which storefront Paystack is told to return the customer to (CB1–CB8; `CORS_ORIGINS` is set to an iPhone-LAN origin and a stand-in production origin). Since Stage B it also simulates migration 009 **not** being applied: every `payment_issues` statement fails as "table doesn't exist", and every payment response must stay unchanged (B2) | 5081, 5082 | — | **79/79** (2026-11-15, P2.4 refresh: run one at a time as documented, with nothing set, on backend `c331501`; no database running; dotenv loaded `.env`, which never overrides the values the suite sets first (`DB_PORT=1`, fake keys); about 16 s with the real timeout waits). Earlier: 79/79 (2026-11-14, after QA-001: CB1–CB8 check the `callback_url` sent to Paystack — an allowed laptop, iPhone-LAN or production-style origin is returned to itself; unapproved or look-alike origins, no Origin, and Host/Referer/X-Forwarded-* headers all fall back to `FRONTEND_URL`; the path is always `/payment-callback.html`. Mutation runs restoring the old `FRONTEND_URL`-only line, trusting any Origin, or trusting `X-Forwarded-Host` each fail. Also 71/71 earlier the same day). Earlier: 66/66 (2026-10-17; 0 failed, 0 skipped — first run after the Stage B review corrections, and again 66/66 the same day after the lowercase-only payment-reference pattern change, with `.env` blocked; in-memory database mock + local mock Paystack, so not evidence of MariaDB/TiDB behaviour) |
 | `payment-issues-tests.js` | Payment-issue register + admin recovery (Stage B, `payment-issues.js`, migration 009 — applied LOCAL ONLY 2026-10-17): which settlement outcomes create an issue (sold out, archived product, deleted address, coupon used up, verified integrity mismatches, database error after verification, signed-webhook temporary/pending) and which never do (callback-only problems, unknown/invalid references, wrong user, definitive failures, unrelated/forged webhooks); evidence precedence (`paystack_verified` never downgraded); invalid snapshots never supply user/expected total; the existing-order guard; automatic resolution on settlement; resolved issues frozen; an issue-store outage never changing a payment response; PI-06 address/product codes; admin list/detail/retry/resolve (requireAdmin 401/403, filters, 409 RETRY_NOT_ALLOWED / ALREADY_RESOLVED / ORDER_EXISTS / RETRY_IN_PROGRESS, no manual "settled"); a promise-gated race of admin retry + webhook past the existing-order check with GET_LOCK granted to both (one order, stock once); the summary badge with the table missing; no card/authorization data, signatures, snapshot or email stored or returned. Review corrections (U10–U13, RC1–RC9): integer/digit-string amounts only, no amount/currency on a reference mismatch, deleted-address issues not retryable, admin-facing retry messages, the original blocking reason kept through pending/temporary/database-error retries, resolve refused during a running retry of the same issue (409 RETRY_IN_PROGRESS), and an order committed after a manual decision linked without rewriting the decision and flagged as `manual_resolution_conflict`. **Database-free and network-isolated** (fake `./db` with a per-transaction undo log, `DB_PORT=1`, mock Paystack on 127.0.0.1:5084). Proves application logic only — not migration 009, real isolation/locking or TiDB `GET_LOCK` | 5083, 5084 | — | **84/84** (2026-11-15, P2.4 refresh: run one at a time as documented, with nothing set, on backend `c331501`; no database running; dotenv loaded `.env`, which never overrides the values the suite sets first (`DB_PORT=1`, fake keys)). Earlier: 84/84 (2026-10-17; 0 failed, 0 skipped — corrected suite including U10–U13 and RC1–RC9, plus payment-reference boundary tests B1–B8 and case-validation tests C1–C4, confirmed 84/84 again after migration 009 was applied locally, with `.env` blocked; in-memory database mock + local mock Paystack, so not evidence of MariaDB/TiDB behaviour) |
+| `admin-payment-issues-filters-tests.js` | Payment issues list (admin redesign Phase 10, 2026-11-27), `GET /api/admin/payment-issues`: **PI1** — `?from` / `?to` are inclusive Africa/Accra calendar dates turned into epoch boundaries in Node (`payment-issues.js` `parseListQuery`) and compared with `FROM_UNIXTIME(?)`, `to` exclusive at the next Accra midnight; an impossible date is refused (400, its field). **10B** — `needs_review` counts, across all issues, those resolved by hand while an order exists for the same payment. Server started twice (host UTC+14 and UTC-8); the SQL is also checked with the database session at +00:00, -08:00 and +13:00. Guarded, isolated `nf_test_*` only; fixtures removed, counts back to baseline. | 5088 | — | **20/20** (2026-11-27) |
 | `admin-session-tests.js` | Admin session lifetime and server-side logout (ADMIN-3): admin tokens signed for 12 hours and customer tokens for 7 days (password and Google sign-in), and `POST /api/admin/logout` revoking the admin's existing tokens by bumping `token_version` in a transaction. **Database-free and network-isolated**, same method as `auth-rate-limit-tests.js`: fake `./db` with an undo log, `DB_PORT=1`, Google's token check stubbed, outbound `fetch` and MX lookups refused. Password change / reset session revocation is covered by `password-session-tests.js` | 5086 | — | **23/23** (2026-11-15, P2.4 refresh: run one at a time as documented, with nothing set, on backend `c331501`; no database running; dotenv loaded `.env`, which never overrides the values the suite sets first (`DB_PORT=1`, fake keys)). Earlier: 23/23 (2026-10-17, after the ADMIN-3 `server.js` change, with `.env` blocked; run log saved outside the repo; in-memory database mock, so not evidence of MariaDB/TiDB behaviour) |
 | `password-session-tests.js` | Password change and reset end existing sessions (G-1, 2026-11-13): `POST /api/me/password` and `POST /api/reset-password` bump `token_version` in a locked transaction and seed the account-status cache, so every earlier token of that account is rejected at once (the session that made a change gets a fresh token; admins keep a 12-hour lifetime); a change withdraws outstanding reset links; a reset link is consumed exactly once (conditional update; two concurrent uses → one 200, one 400), is refused for a disabled account with the generic answer, and older sibling links stop working; commit failures roll back (hash, version, link) and keep old sessions; Google-only accounts (PASSWORD_NOT_SET on change; a reset makes them `local`); malformed input → 400, never 500; nothing secret printed. **Database-free and network-isolated**, same method as `admin-session-tests.js` (fake `./db` with an undo log, `DB_PORT=1`, outbound `fetch` and MX lookups refused). Proves application logic only — not MariaDB/TiDB row locking | 5087 | — | **33/33** (2026-11-15, P2.4 refresh: run one at a time as documented, with nothing set, on backend `c331501`; no database running; dotenv loaded `.env`, which never overrides the values the suite sets first (`DB_PORT=1`, fake keys)). Earlier: 33/33 (2026-11-13, with `.env` blocked; a mutation run without the cache seeding fails C6/C7/C12) |
 | `startup-config-tests.js` | Startup configuration checks and JSON error responses (G-6 / G-7, 2026-11-13, `config-check.js`): unit tests of the pure check (JWT_SECRET always required; in production — `NODE_ENV=production` or on Render — JWT_SECRET ≥ 32 characters and PAYMENT_SIGNING_SECRET set, ≥ 32 characters and different from JWT_SECRET; on Render NODE_ENV must be `production`; outside production a missing PAYMENT_SIGNING_SECRET is only a warning; several problems reported at once; messages never contain values); then the real `server.js` as child processes: each bad configuration exits with code 1 before listening and names the problem, a development and a production (Render) configuration start, and malformed JSON (400 `INVALID_JSON`), an oversized body (413 `PAYLOAD_TOO_LARGE`) and an unsupported Content-Encoding (4xx `BAD_REQUEST`) are answered with JSON and no stack trace in both modes; unknown routes keep the default 404; no secret value in any output. **Database-free and network-isolated:** the children run under `tests/support/no-db-preload.js` (dotenv stubbed and `.env` blocked, so they see only the variables the suite sets; MySQL only to 127.0.0.1:1; loopback-only listen and fetch; no MX) | 5088, 5089 | — | **46/46** (2026-11-15, P2.4 refresh: run one at a time as documented, with nothing set, on backend `c331501`; no database running; its children run under `no-db-preload.js`, which blocks `.env`). Earlier: 46/46 (2026-11-13) |
@@ -925,3 +938,29 @@ Test signatures are produced with the same fake key the spawned server is given
   just above stock, which must stay under `pricing.js`'s `MAX_QTY_PER_LINE = 50` or the
   server rejects it as an invalid *quantity* and the stock check never runs. Keep that
   constant in step with `pricing.js`.
+
+## Phase 10: payment issues list
+
+`GET /api/admin/payment-issues` (admin redesign Phase 10, 2026-11-27):
+
+- **PI1, date filter.** `?from` / `?to` used to be compared as string literals
+  (`"2026-11-10 00:00:00"`, `"… 23:59:59"`), which MariaDB / TiDB read in the database
+  session's time zone, and an impossible date such as `2026-02-31` passed the format check.
+  They are now inclusive Africa/Accra calendar dates turned into epoch seconds in Node
+  (`accraDayStartSec` in `payment-issues.js`, the same rule as `accraDayBound()` in `server.js`)
+  and compared with `pi.last_seen_at >= FROM_UNIXTIME(?)` / `< FROM_UNIXTIME(?)` (the next Accra
+  midnight). Impossible dates answer 400 with their field.
+- **10B, `needs_review`.** The list response gains a number: issues resolved by hand
+  (`resolution` other than `settled`) while an order exists for the same payment reference — the
+  same rule as each row's `manual_resolution_conflict`, but over all issues, so the admin page's
+  figure doesn't depend on the current page or tab. The response is otherwise unchanged.
+
+Tests: `payment-issues-tests.js` (DB-free) U7 now expects the `FROM_UNIXTIME(?)` WHERE text;
+U7b checks the epoch values, U7c that they are the same with the host at UTC, Los Angeles and
+UTC+14, U7d that impossible dates are refused; AD2b / RC8b check `needs_review` before and after
+a conflict. `admin-payment-issues-filters-tests.js` (guarded) checks the boundaries against the
+real database and the real `needs_review` SQL.
+
+Caveat: only U7–U7d pin the date SQL. Locally the database session runs at UTC (+00:00), the
+same as Ghana, so reverting to string literals would not change the guarded suite's day results;
+the unit checks are what catch that.

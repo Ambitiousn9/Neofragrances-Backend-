@@ -210,6 +210,9 @@ async function fakeQuery(sql, params = [], tx) {
     const sorted = [...rows].sort((a, b) => b.last_seen_at - a.last_seen_at || b.id - a.id);
     return [sorted.slice(offset, offset + limit).map(joined), []];
   }
+  if (s === "SELECT COUNT(*) AS n FROM payment_issues pi WHERE pi.status = 'resolved' AND pi.resolution IS NOT NULL AND pi.resolution <> 'settled' AND EXISTS (SELECT 1 FROM orders o WHERE o.payment_reference = pi.payment_reference)") {
+    return [[{ n: store.issues.filter(i => i.status === "resolved" && i.resolution && i.resolution !== "settled" && orderByRef(i.payment_reference)).length }], []];
+  }
   if (s === "SELECT status, COUNT(*) AS n FROM payment_issues GROUP BY status") {
     const counts = {}; store.issues.forEach(i => { counts[i.status] = (counts[i.status] || 0) + 1; });
     return [Object.entries(counts).map(([status, n]) => ({ status, n })), []];
@@ -357,7 +360,18 @@ function unitTests() {
     M.canUpgrade({ status: "open", evidence: "signed_webhook" }, { evidence: "paystack_verified" }) && M.canUpgrade({ status: "open", evidence: "signed_webhook" }, { evidence: "signed_webhook" })
     && !M.canUpgrade({ status: "open", evidence: "paystack_verified" }, { evidence: "signed_webhook" }) && !M.canUpgrade({ status: "resolved", evidence: "signed_webhook" }, { evidence: "paystack_verified" }));
   const lq = M.parseListQuery({ status: "all", category: "settlement_error", evidence: "paystack_verified", from: "2026-10-01", to: "2026-10-31", q: "NF-123", page: "2", pageSize: "500" });
-  check("U7 list filters are validated and built in a fixed order (pageSize capped at 100)", lq.where === "WHERE pi.category = ? AND pi.evidence = ? AND pi.last_seen_at >= ? AND pi.last_seen_at <= ? AND pi.payment_reference LIKE ?" && lq.pageSize === 100 && lq.page === 2);
+  // Admin redesign Phase 10 (PI1, 2026-11-27): the dates are Africa/Accra calendar days as epoch boundaries
+  // compared with FROM_UNIXTIME(?) ("to" exclusive at the next Accra midnight), no longer string literals.
+  check("U7 list filters are validated and built in a fixed order (pageSize capped at 100)", lq.where === "WHERE pi.category = ? AND pi.evidence = ? AND pi.last_seen_at >= FROM_UNIXTIME(?) AND pi.last_seen_at < FROM_UNIXTIME(?) AND pi.payment_reference LIKE ?" && lq.pageSize === 100 && lq.page === 2, lq.where);
+  check("U7b the date bounds are Ghana midnights in epoch seconds: 1 Oct 00:00 and the midnight after 31 Oct (Accra is GMT all year)",
+    lq.params[2] === Date.UTC(2026, 9, 1) / 1000 && lq.params[3] === Date.UTC(2026, 10, 1) / 1000, lq.params);
+  const tzOut = ["UTC", "America/Los_Angeles", "Pacific/Kiritimati"].map(tz => require("child_process").execFileSync(process.execPath,
+    ["-e", "const M=require(process.argv[1]); process.stdout.write(JSON.stringify(M.parseListQuery({ from: '2026-11-10', to: '2026-11-10' }).params))", require("path").join(process.cwd(), "payment-issues.js")],
+    { env: { ...process.env, TZ: tz } }).toString());
+  check("U7c the bounds don't depend on the host time zone (UTC, Los Angeles, UTC+14 give the same numbers)",
+    tzOut.every(o => o === JSON.stringify(["open", Date.UTC(2026, 10, 10) / 1000, Date.UTC(2026, 10, 11) / 1000])), tzOut);
+  const impossible = [{ from: "2026-02-31" }, { to: "2026-13-01" }, { from: "2026-02-29" }].map(x => M.parseListQuery(x));
+  check("U7d an impossible date is refused with its field (2026 has no 29 February)", impossible[0].field === "from" && impossible[1].field === "to" && impossible[2].field === "from" && M.parseListQuery({ from: "2028-02-29" }).error === undefined, impossible);
   const badQ = [{ status: "closed" }, { category: "x" }, { evidence: "callback" }, { from: "1/10/2026" }, { q: "NF-1' OR 1=1" }].filter(q => !M.parseListQuery(q).error);
   check("U8 invalid list filters are rejected", badQ.length === 0, badQ);
   const vr = M.validateResolution;
@@ -528,6 +542,7 @@ async function integrationTests() {
   // ---- admin list + detail ----
   let list = await admin("GET", "/api/admin/payment-issues");
   check("AD2 list defaults to open issues, newest first, with counts and pagination fields", list.status === 200 && list.data.issues.every(x => x.status === "open") && list.data.status_counts.resolved >= 1 && list.data.total === list.data.status_counts.open && list.data.page === 1, { status: list.status, counts: list.data.status_counts });
+  check("AD2b the list carries needs_review: a number counted over ALL issues (none conflict yet)", typeof list.data.needs_review === "number" && list.data.needs_review === 0, list.data.needs_review);
   const blockedOnly = await admin("GET", "/api/admin/payment-issues?category=settlement_blocked&evidence=paystack_verified&status=all");
   const byRef = await admin("GET", `/api/admin/payment-issues?status=all&q=${encodeURIComponent(soldOut.ref.slice(-8))}`);
   const resolvedOnly = await admin("GET", "/api/admin/payment-issues?status=resolved");
@@ -685,6 +700,7 @@ async function integrationTests() {
   check("RC7 order committed after a manual decision: resolution kept (not rewritten as settled), order linked, admin, note and time unchanged",
     r.status === 200 && lateHook.status === 200 && !!orderByRef(late.ref) && i.status === "resolved" && i.resolution === "no_action_needed" && i.resolution_note === "Paystack shows nothing yet" && i.resolved_by === ADMIN && i.order_id === orderByRef(late.ref).id, i);
   check("RC8 the conflict is flagged in detail and list (manual_resolution_conflict)", lateDetail.data.manual_resolution_conflict === true && lateDetail.data.linked_order && lateDetail.data.linked_order.id === orderByRef(late.ref).id && lateList.data.issues.length === 1 && lateList.data.issues[0].manual_resolution_conflict === true, { detail: lateDetail.data.manual_resolution_conflict });
+  check("RC8b the list's needs_review counts that conflict (1), whatever the status tab", (await admin("GET", "/api/admin/payment-issues?status=open")).data.needs_review === 1 && (await admin("GET", "/api/admin/payment-issues?status=all")).data.needs_review === 1);
   check("RC9 settled and ordinary issues are not flagged", (await admin("GET", `/api/admin/payment-issues/${issueByRef(soldOut.ref).id}`)).data.manual_resolution_conflict === false && (await admin("GET", `/api/admin/payment-issues/${issueByRef(pendHook.ref).id}`)).data.manual_resolution_conflict === false);
 
   // ---- 13. summary ----
