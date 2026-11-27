@@ -208,7 +208,9 @@ const MOJI = /Ã|Â|â€|ΓÇ|â‚µ|ï¿½|\uFFFD/;
     // clock, so they moved to tests/offers-behaviour.js, where all four render at once.
     await go(`${FRONT}/admin/dashboard.html`);
     await waitFor(`document.querySelectorAll(".adm-kpi").length >= 8`);
-    check("admin dashboard renders with restored data", (await ev(`document.querySelector(".adm-kpis").innerText`)).includes("166"));
+    // Admin redesign Phase 2B (2026-11-24) put the period figures in the first .adm-kpis panel and moved
+    // "Active products" to the "Current figures" panel, so read every tile (as admin-e2e 2b does).
+    check("admin dashboard renders with restored data", /Active products\s*166\b/.test(await ev(`[...document.querySelectorAll(".adm-kpi")].map(k => k.innerText).join(" | ")`)), (await ev(`[...document.querySelectorAll(".adm-kpi")].map(k => k.innerText).join(" | ")`)).replace(/\s+/g, " ").slice(0, 300));
     check("no uncaught JS exceptions", exceptions.length === 0, exceptions.join(" | "));
   } catch (e) {
     console.error("HARNESS ERROR:", e); results.push(false);

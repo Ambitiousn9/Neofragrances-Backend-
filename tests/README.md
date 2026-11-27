@@ -34,7 +34,22 @@ file is run on its own):
 only the database-backed suites and forget the fourteen database-free ones (including
 the guard self-test), or the reverse; a regression pass needs both groups.
 
-**Latest results (2026-11-27, admin redesign Phase 10 (Payment issues): backend working tree on
+**Latest results (2026-11-27, full guarded regression on the final code: backend `07a30f9` plus the
+`restore-app-verify.js` fix, frontend `fe5d191`).** All 25 database-backed suites, one at a time on
+`nf_test_phase1_20261029` at 127.0.0.1:3308: platform 19/19, admin-api 116/116, payment 99/99, account-api 52/52,
+admin-e2e 100/100, review-api 47/47, e2e-checkout 36/36, admin-comparisons 31/31, account-e2e 62/62,
+order-status-history 92/92, auth-e2e 31/31, admin-orders-filters 26/26, admin-payment-issues-filters 20/20,
+offers-behaviour 44/44, maintenance 85/85, offers-multi-product 127/127, scent-family 77/77, scent-family-admin-e2e
+47/47, account-controls 87/87, scent-family-storefront-e2e 62/62, avatar-api 27/27, review-avatars-api 27/27,
+restore-app-verify 34/34, avatar-e2e 19/19, review-avatars-e2e 17/17. The 15 database-free files passed as well
+(14 suites 530/530 plus `avatar-unit-tests.js` 37/37). The working `neofragrances` database was identical before and
+after; the test database returned to its baseline. In the first pass `restore-app-verify.js` gave 33/34 — its
+Dashboard check still read only the first `.adm-kpis` panel, which since admin redesign Phase 2B holds the period
+figures, so it now reads every tile for "Active products 166" — and `avatar-e2e.js` 18/19 / `review-avatars-e2e.js`
+16/17 failed only "no console errors" (`ERR_INTERNET_DISCONNECTED` on external stylesheets while the laptop was
+offline); all three passed in full on re-runs.
+
+**Previous results (2026-11-27, admin redesign Phase 10 (Payment issues): backend working tree on
 `79e5996` with the Phase 10 changes to `payment-issues.js` (`parseListQuery`) and `server.js`
 (`GET /api/admin/payment-issues` adds `needs_review`), uncommitted; frontend working tree on
 `bb4ba32` with the Phase 10 page changes).** New guarded `admin-payment-issues-filters-tests.js`

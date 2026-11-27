@@ -1095,7 +1095,8 @@ Dependencies & risks / Next action.
   `admin-orders-filters-tests.js`, `admin-payment-issues-filters-tests.js` (guarded) and extended
   `admin-api-tests.js` / `payment-issues-tests.js`. Details in both `tests/README.md` files.
 - No migration: none of the admin phases changed the schema.
-- Remains: the full guarded regression on the final code (section 8); release with the rest of the rebuild (P6.6).
+- Remains: release with the rest of the rebuild (P6.6). (The full guarded regression on the final code passed on
+  2026-11-27; section 8.)
 
 ### Phase 4 — Content completion
 *Objective: every customer-facing page carries real, owner-approved information.*
@@ -1601,9 +1602,24 @@ Nothing here may be invented; each item waits for the owner.
 **Release check 2026-11-27 (read-only, final local code: frontend `fe5d191`, backend `0cf6e9b`):** frontend
 68 suites 1701/1701; backend database-free 14 suites 530/530; `node --check` on all 171 tracked scripts; 766 local
 references checked with exact case, only the 10 Stardom references missing (D18, expected). Guarded suites run on
-the final code: `admin-e2e.js` 100/100 and `admin-payment-issues-filters-tests.js` 20/20. **The full guarded
-regression (22 database-backed suites) has not been run on the final code**; the others last ran during the admin
-phases or earlier. Do one full pass, one suite at a time, before any push.
+the final code: `admin-e2e.js` 100/100 and `admin-payment-issues-filters-tests.js` 20/20.
+
+**Full guarded regression 2026-11-27 — all 25 database-backed suites green on the final code** (frontend
+`fe5d191`, backend `07a30f9` plus the `restore-app-verify.js` fix below), one at a time on
+`nf_test_phase1_20261029` at 127.0.0.1:3308, 18:41–19:23 in a separate window: platform 19/19, admin-api 116/116,
+payment 99/99, account-api 52/52, admin-e2e 100/100, review-api 47/47, e2e-checkout 36/36, admin-comparisons 31/31,
+account-e2e 62/62, order-status-history 92/92, auth-e2e 31/31, admin-orders-filters 26/26, admin-payment-issues-filters
+20/20, offers-behaviour 44/44, maintenance 85/85, offers-multi-product 127/127, scent-family 77/77,
+scent-family-admin-e2e 47/47, account-controls 87/87, scent-family-storefront-e2e 62/62, avatar-api 27/27,
+review-avatars-api 27/27; then, after the fix and with the laptop online, restore-app-verify 34/34, avatar-e2e 19/19
+and review-avatars-e2e 17/17. The working database was identical before and after; the test database returned to its
+baseline. In the first pass three did not pass, none from an application defect:
+- `restore-app-verify.js` 33/34: its Dashboard check still read only the first `.adm-kpis` panel for "166"; since
+  admin redesign Phase 2B that panel holds the period figures and "Active products" is under "Current figures". The
+  check now reads every tile (as `admin-e2e.js` 2b does).
+- `avatar-e2e.js` 18/19 and `review-avatars-e2e.js` 16/17: only their "no console errors" checks, from
+  `ERR_INTERNET_DISCONNECTED` on the external font and icon stylesheets while the laptop was offline. Both passed in
+  full on a re-run while online.
 
 **Last full guarded regression: 2026-11-13** — 817/817 across all 17 database-backed suites (816/817 in the first pass; the one failure was a test expectation, corrected in `98bbaa5` and re-run 62/62), one at a time, on
 `nf_test_phase1_20261029` at 127.0.0.1:3308. The working database was unchanged.
@@ -1665,7 +1681,7 @@ Per-suite detail: `tests/README.md` (some rows stale — P2.4).
 0. **Release check follow-ups (2026-11-27):**
    - ~~`engines` to Node ≥ 20.9 for `sharp`~~ — **done 2026-11-27**; Render must match (P7.2);
    - ~~backlog brought up to date (P3.15, P3.20, P5.1 with 011/012, ledger, P7.2, sections 7–8)~~ — **done 2026-11-27**;
-   - the full guarded regression on the final code (section 8);
+   - ~~the full guarded regression on the final code~~ — **done 2026-11-27, all 25 suites green** (section 8);
    - owner decisions before a public push: D17 (four photos), D18 (Stardom), the login photograph record
      (section 7). Unpushed: frontend 54 commits, backend 16 (as of the 2026-11-17 fetch).
 1. **Local hygiene:**
