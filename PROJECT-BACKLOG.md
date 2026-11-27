@@ -1101,7 +1101,7 @@ Dependencies & risks / Next action.
 ### Phase 4 — Content completion
 *Objective: every customer-facing page carries real, owner-approved information.*
 
-**P4.1 — Shipping, Returns and FAQ pages (storefront roadmap R1)** · *BUILT (Local, uncommitted)* — FAQ and No Refund Policy built 2026-11-17; Shipping & Delivery page with the Lapaz, Accra location map built 2026-11-17 from owner content; awaiting owner review
+**P4.1 — Shipping, Returns and FAQ pages (storefront roadmap R1)** · *COMPLETE (Local)* (heading corrected 2026-11-27; committed in frontend `a079244`, later page polish `49ee912` / `fdf9e65`; not pushed) — FAQ and No Refund Policy built 2026-11-17; Shipping & Delivery page with the Lapaz, Accra location map built 2026-11-17 from owner content; awaiting owner review
 - **2026-11-21 status: COMPLETE (Local).** The FAQ, No Refund Policy and Shipping & Delivery pages were committed
   locally in frontend `a079244` (2026-11-18). Not pushed or deployed. The heading's "uncommitted" status above is
   historical.
@@ -1309,6 +1309,9 @@ Dependencies & risks / Next action.
 - Next action: owner approval.
 
 **P6.5 — Environment-variable documentation** · *PARTIALLY COMPLETE*
+- **2026-11-27:** `docs/DEPLOYMENT-ENVIRONMENT.md` documents every Render and Netlify setting for staging and
+  production (names and rules only, never values), the third-party settings and the order of work. Remains:
+  check it against the real dashboards when the staging services are created.
 - Required: every Render and Netlify setting documented with its rules (never values).
 - Exists:
   - `.env.example` lists 18 keys (DB_*, PORT, NODE_ENV, FRONTEND_URL, GOOGLE_CLIENT_ID, JWT_SECRET,
@@ -1320,7 +1323,11 @@ Dependencies & risks / Next action.
 - Dependencies & risks: none.
 - Next action: write it.
 
-**P6.6 — Release path from `rebuild` to production** · *NOT STARTED*
+**P6.6 — Release path from `rebuild` to production** · *DECIDED (2026-11-27, route A) — not yet carried out*
+- **Owner decision D1 (2026-11-27): route A.** Build staging from the `rebuild` repositories first; production
+  stays on `origin`, untouched; once staging passes, release through a pull request from the `rebuild` branch into
+  `origin` `main`, so the live Netlify and Render services keep their settings. Rejected: re-pointing the live
+  hosts at `rebuild` (no rehearsal). Details: `docs/DEPLOYMENT-ENVIRONMENT.md`; way back: `docs/ROLLBACK-PLAN.md`.
 - Required: a decided, reviewed way for the rebuild to become what Netlify and Render deploy.
 - Exists:
   - Netlify and Render deploy from `origin`;
@@ -1366,11 +1373,16 @@ Dependencies & risks / Next action.
 
 **P7.1 — Staging environment and Netlify deploy preview** · *NOT STARTED*
 - Required: a staging frontend and API; `_headers` (G-2, G-3, the maintenance hash) verified on Netlify.
-- Exists: nothing; no `netlify.toml` or `render.yaml`.
-- Remains: everything.
-- Evidence: —
-- Dependencies & risks: P6.6.
-- Next action: owner decision on staging hosts.
+- Exists: nothing; no `netlify.toml` or `render.yaml`. Settings to use: `docs/DEPLOYMENT-ENVIRONMENT.md` (2026-11-27).
+- Remains: everything. **Blocking code change found 2026-11-27:** the frontend calls the production API on every
+  non-local hostname (`js/main.js` `API_BASE`, `maintenance.html`, `404.html`) and `_headers` allows `connect-src`
+  only to that API, so a staging site would talk to the live API and database. Before the first staging deploy it
+  needs a staging hostname → staging API mapping and the staging origin in `connect-src` (owner approval, with
+  tests). Also decide whether `tests/` and the Markdown files should be published (the publish directory is the
+  repository root).
+- Evidence: `js/main.js` lines 35–39; 53 `_headers` rules with the production `connect-src`.
+- Dependencies & risks: P6.6 (decided: route A).
+- Next action: owner approval of the staging API-origin change; owner creates the staging services.
 
 **P7.2 — Render and Netlify environment configuration** · *NOT STARTED*
 - Required: on Render —
@@ -1464,7 +1476,12 @@ Dependencies & risks / Next action.
   with the real staging origin.
 - Next action: after P7.3.
 
-**P8.6 — Rollback plan** · *NOT STARTED*
+**P8.6 — Rollback plan** · *DRAFTED (2026-11-27) — review and rehearse on staging*
+- **2026-11-27:** `docs/ROLLBACK-PLAN.md` — prerequisites (P5.3 backup, last good `origin` commits), code
+  rollback first (Netlify / Render previous deploy, a revert on `origin` `main`), migration rollbacks newest
+  first with the data each one discards (011, 009, 008, 006 lose data: export first), a full restore as the last
+  resort, and a staging rehearsal. Known exception to check on staging: 010's one-review rule may refuse a second
+  review that the old code would allow.
 - Required: a written way back for code and database.
 - Exists: previous `origin` commits; each migration file has a ROLLBACK section.
 - Remains: the written plan, including the P5.3 backup and the order to reverse migrations.
@@ -1515,7 +1532,7 @@ Dependencies & risks / Next action.
 
 | # | Decision or blocker | Blocks | Owner |
 |---|---|---|---|
-| D1 | Release path from `rebuild` to production (P6.6) | All of Phase 7 and 8 | Owner |
+| D1 | Release path from `rebuild` to production (P6.6) — **decided 2026-11-27: route A** (staging from `rebuild`, then a pull request into `origin` `main`) | All of Phase 7 and 8 | Owner — decided |
 | D2 | Read-only production TiDB version check (P5.2) | P5.1 migrations | Owner approval |
 | D3 | Staging hosts (P7.1) | P2.5, P7.x, P8.5 | Owner |
 | D4 | Dark-mode design: palette, toggle placement, default, CSP approach (P3.3 / R10, P3.16) | P3.3, P3.16 | Owner |
