@@ -24,10 +24,10 @@ const mysql = require("mysql2/promise");
 
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "::1"];
 const PLACEHOLDER = "images/perfumes/placeholder.jpg";
-// Known missing photographs (2026-11-28): the file named in the record does not exist yet, or the record
-// has no image. Remove an id once its photo is added.
+// Known missing photographs: the file named in the record does not exist yet, or the record has no
+// image. Remove an id once its photo is added. (120011, 120016, 120020 removed 2026-11-29: official
+// photos added.)
 const WAITING_FOR_PHOTOS = new Map([
-  [120011, "Ish Al Shuyukh Silver"], [120016, "Art of universe"], [120020, "Fire on Ice"],
   [270038, "afro leather (local-only product, no image)"],
 ]);
 
