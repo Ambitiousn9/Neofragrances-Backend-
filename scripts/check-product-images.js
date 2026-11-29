@@ -26,9 +26,8 @@ const LOCAL_HOSTS = ["localhost", "127.0.0.1", "::1"];
 const PLACEHOLDER = "images/perfumes/placeholder.jpg";
 // Known missing photographs: the file named in the record does not exist yet, or the record has no
 // image. Remove an id once its photo is added. (120011, 120016, 120020 removed 2026-11-29: official
-// photos added.)
+// photos added; 270038 afro leather removed 2026-11-29: photo added.)
 const WAITING_FOR_PHOTOS = new Map([
-  [270038, "afro leather (local-only product, no image)"],
 ]);
 
 if (process.env.NODE_ENV === "production" || process.env.RENDER) { console.error("Refusing to run in a production environment."); process.exit(1); }
