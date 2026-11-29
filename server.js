@@ -23,7 +23,9 @@ const crypto = require("crypto");
 const { OAuth2Client } = require("google-auth-library");
 const dns = require("dns").promises;
 const pool = require("./db");
-const { CURRENCY, PricingError, toCedis, hasAtMost2dp, priceCart, signSnapshot, readSignedSnapshot, quoteForClient } = require("./pricing");
+const { CURRENCY, PricingError, toCedis, toPesewas, hasAtMost2dp, priceCart, signSnapshot, readSignedSnapshot, quoteForClient,
+  STOREWIDE_ACTIVE_KEY, STOREWIDE_PERCENT_KEY, STOREWIDE_MAX_PERCENT, parseStorewidePercent, readStorewide, storewideUnitPrice,
+  storewideFieldsFor } = require("./pricing");
 const maintenanceSettings = require("./settings");
 const accounts = require("./accounts");
 const { createRateLimiter, createLoginThrottle } = require("./rate-limit");
@@ -294,12 +296,17 @@ const requireAuth = authenticate({ allowDisabled: false });
 const requireAuthAllowDisabled = authenticate({ allowDisabled: true });
 
 // ---------- Products ----------
+// Store-wide sale (2026-11-27): every live product carries storewide_price / storewide_percent,
+// calculated here by the same rule the cart and payment use (pricing.js), or nulls while the sale
+// is off. `price` stays the regular price. The storefront displays these values and never works a
+// discount out itself.
 app.get("/api/products", async (req, res) => {
   try {
     const [rows] = await pool.query(
       "SELECT * FROM products WHERE deleted_at IS NULL"
     );
-    res.json(rows);
+    const storewide = await readStorewide(pool);
+    res.json(rows.map(p => ({ ...p, ...storewideFieldsFor(p.price, storewide) })));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Something went wrong fetching products." });
@@ -1690,7 +1697,9 @@ app.get("/api/wishlist", requireAuth, async (req, res) => {
        ORDER BY wishlist.created_at DESC`,
       [req.user.id]
     );
-    res.json(rows);
+    // Same store-wide sale fields as /api/products.
+    const storewide = await readStorewide(pool);
+    res.json(rows.map(p => ({ ...p, ...storewideFieldsFor(p.price, storewide) })));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Could not fetch wishlist." });
@@ -3300,6 +3309,22 @@ function computeOfferStatus(offer) {
   return "Active";
 }
 
+// Store-wide sale (2026-11-27). A cart line added from an offer is charged the LOWER of the offer's
+// sale price and the store-wide price (pricing.js), so while the sale beats an offer the public row
+// shows what that line really costs: sale_price becomes the store-wide price, original_price the
+// product's current regular price (the price the percentage is taken from), and price_source says
+// why. offer_sale_price keeps the offer's own price. The admin endpoints are unaffected, and the
+// offer row itself is never changed in the database.
+function withStorewideOnOffer(row, storewide) {
+  const { product_price, ...rest } = row;
+  const base = { ...rest, price_source: "offer", offer_sale_price: Number(row.sale_price) };
+  if (!storewide || !storewide.active) return base;
+  const regular = toPesewas(product_price);
+  const salePrice = storewideUnitPrice(regular, storewide.percent);
+  if (salePrice >= toPesewas(row.sale_price)) return base;
+  return { ...base, sale_price: toCedis(salePrice), original_price: toCedis(regular), price_source: "storewide" };
+}
+
 function attachOfferPricing(offer) {
   const original = Number(offer.original_price);
   const sale = Number(offer.sale_price);
@@ -3316,7 +3341,7 @@ app.get("/api/offers/active", async (req, res) => {
              offer_products.original_price, offer_products.sale_price,
              products.id AS product_id, products.name AS product_name, products.brand,
              products.category, products.image AS product_image, products.stock_qty,
-             products.avg_rating, products.review_count
+             products.avg_rating, products.review_count, products.price AS product_price
       FROM offers
       JOIN offer_products ON offer_products.offer_id = offers.id
       JOIN products ON offer_products.product_id = products.id
@@ -3326,10 +3351,128 @@ app.get("/api/offers/active", async (req, res) => {
         AND products.deleted_at IS NULL
       ORDER BY offers.featured DESC, offers.display_order ASC, offers.created_at DESC
     `);
-    res.json(rows.map(attachOfferPricing));
+    const storewide = await readStorewide(pool);
+    res.json(rows.map(row => attachOfferPricing(withStorewideOnOffer(row, storewide))));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Could not fetch active offers." });
+  }
+});
+
+// ---------- Store-wide sale (owner decisions, 2026-11-27) ----------
+// One whole-number percentage (1-90) off every live product, switched on and off by an admin.
+// Manual switch only (no schedule), no exclusions, best single price wins, no coupons while on.
+// Prices are calculated in pricing.js; these routes only read and save the two settings.
+
+// Public: whether the sale is on, for banners and the cart's promo-code box.
+app.get("/api/promotions/storewide", async (req, res) => {
+  try {
+    const s = await readStorewide(pool);
+    res.json(s.active ? { active: true, percent: s.percent } : { active: false, percent: null });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Could not read the store-wide sale." });
+  }
+});
+
+// What a percentage would do right now: live products, how many get the sale price, and how many
+// keep a live offer because the offer is already at or below the sale price (best price wins).
+async function storewidePreview(percent) {
+  const [products] = await pool.query("SELECT id, price FROM products WHERE deleted_at IS NULL");
+  const [offers] = await pool.query(
+    `SELECT op.product_id, MIN(op.sale_price) AS best_offer
+       FROM offers o JOIN offer_products op ON op.offer_id = o.id
+      WHERE o.active = 1 AND NOW() >= o.start_at AND NOW() < o.end_at
+      GROUP BY op.product_id`
+  );
+  const bestOffer = new Map(offers.map(o => [Number(o.product_id), toPesewas(o.best_offer)]));
+  let onSale = 0, keepOffer = 0;
+  for (const p of products) {
+    const sale = storewideUnitPrice(toPesewas(p.price), percent);
+    const offer = bestOffer.get(Number(p.id));
+    if (offer !== undefined && offer <= sale) keepOffer++; else onSale++;
+  }
+  return { percent, live_products: products.length, on_sale: onSale, keep_offer_price: keepOffer };
+}
+
+async function storewideAdminState() {
+  const [rows] = await pool.query(
+    `SELECT s.setting_key, s.setting_value, s.updated_at, u.full_name AS updated_by_name
+       FROM app_settings s LEFT JOIN users u ON u.id = s.updated_by
+      WHERE s.setting_key IN (?, ?)`,
+    [STOREWIDE_ACTIVE_KEY, STOREWIDE_PERCENT_KEY]
+  );
+  const byKey = new Map(rows.map(r => [r.setting_key, r]));
+  const activeRow = byKey.get(STOREWIDE_ACTIVE_KEY), percentRow = byKey.get(STOREWIDE_PERCENT_KEY);
+  const percent = percentRow ? parseStorewidePercent(percentRow.setting_value) : null;
+  const active = !!activeRow && String(activeRow.setting_value).trim().toLowerCase() === "true" && percent !== null;
+  return {
+    active,
+    percent,
+    max_percent: STOREWIDE_MAX_PERCENT,
+    updated_at: activeRow ? activeRow.updated_at : null,
+    updated_by_name: activeRow ? activeRow.updated_by_name : null,
+  };
+}
+
+// Admin: current setting, plus a preview for ?percent=N (default: the saved percentage).
+app.get("/api/admin/promotions/storewide", requireAdmin, async (req, res) => {
+  try {
+    const state = await storewideAdminState();
+    let previewPercent = state.percent;
+    if (req.query.percent !== undefined) {
+      previewPercent = parseStorewidePercent(String(req.query.percent));
+      if (previewPercent === null) {
+        return res.status(400).json({ error: `Enter a whole number from 1 to ${STOREWIDE_MAX_PERCENT}.`, field: "percent", code: "PERCENT_INVALID" });
+      }
+    }
+    res.json({ ...state, preview: previewPercent === null ? null : await storewidePreview(previewPercent) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Could not load the store-wide sale." });
+  }
+});
+
+// Admin: save { active: true|false, percent: 1..90 }. The percentage is required to switch the sale
+// on; when switching it off it may be left out (the saved one is kept). Both rows are written in one
+// transaction, so the store never sees a new switch with an old percentage.
+app.put("/api/admin/promotions/storewide", requireAdmin, async (req, res) => {
+  const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : null;
+  if (!body || typeof body.active !== "boolean") {
+    return res.status(400).json({ error: "Choose whether the sale is on or off.", field: "active", code: "ACTIVE_INVALID" });
+  }
+  const hasPercent = body.percent !== undefined && body.percent !== null;
+  const percent = hasPercent && typeof body.percent === "number" ? parseStorewidePercent(body.percent) : null;
+  if ((hasPercent && percent === null) || (body.active && !hasPercent)) {
+    return res.status(400).json({ error: `Enter a whole number from 1 to ${STOREWIDE_MAX_PERCENT}.`, field: "percent", code: "PERCENT_INVALID" });
+  }
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const writes = [[STOREWIDE_ACTIVE_KEY, body.active ? "true" : "false"]];
+    if (hasPercent) writes.push([STOREWIDE_PERCENT_KEY, String(percent)]);
+    for (const [key, value] of writes) {
+      await connection.query(
+        `INSERT INTO app_settings (setting_key, setting_value, updated_by)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by)`,
+        [key, value, req.user.id]
+      );
+    }
+    await connection.commit();
+  } catch (err) {
+    await connection.rollback().catch(() => {});
+    console.error(err);
+    return res.status(500).json({ error: "Could not save the store-wide sale. Nothing was changed." });
+  } finally {
+    connection.release();
+  }
+  try {
+    const state = await storewideAdminState();
+    res.json({ ...state, preview: state.percent === null ? null : await storewidePreview(state.percent) });
+  } catch (err) {
+    console.error(err);
+    res.json({ active: body.active, percent: hasPercent ? percent : null, max_percent: STOREWIDE_MAX_PERCENT, preview: null });
   }
 });
 

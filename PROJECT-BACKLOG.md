@@ -761,7 +761,17 @@ Dependencies & risks / Next action.
   change; never by hand in production). **Database and image corrections are DEFERRED**: nothing was changed on
   2026-11-22.
 - Dependencies & risks: owner photos and licensing (P3.7).
-- Next action: owner supplies photos; approve or reject the two path fixes.
+- **2026-11-28: visual audit of all 145 photos and five owner-approved fixes, applied to the LOCAL working database
+  only** (verified full backup first: `NeoFragrances-Server-Backups/image-mapping-pre-apply-20261128-034117/`, with
+  the apply script `02-apply-five-image-changes.sql` and `03-UNDO-five-image-changes.sql`):
+  #120022 Khamrah Qawa → `khamrah-qahwa.png`; #120013 Atheeri → `Atheeri.png` (path was missing ".png");
+  #240003 Rayhaan Tropical Vibes → `Tropical Vibe.png`; #120024 Haya → `Mayar.png` (that photo shows "HAYA" on the
+  box and the bottle); #120019 Mayar → `placeholder.jpg` (bottle drawing) until the owner supplies its photo.
+  Result: 142 live products with a working photo, 20 on the bottle drawing, 4 waiting (Ish Al Shuyukh Silver, Art of
+  universe, Fire on Ice, afro leather #270038). No image files were added, renamed or deleted.
+- Read-only check: `node scripts/check-product-images.js` (exact letter case, duplicates, allowed waiting list).
+- **Staging and production:** these are database changes; they must be applied there separately, with approval.
+- Next action: owner supplies the missing photos (including Mayar).
 
 **P3.7 — Photo licensing** · *NEEDS VERIFICATION*
 - Required: every image used is licensed for this site.
@@ -1092,6 +1102,22 @@ Dependencies & risks / Next action.
 - No migration: none of the admin phases changed the schema.
 - Remains: release with the rest of the rebuild (P6.6). (The full guarded regression on the final code passed on
   2026-11-27; section 8.)
+
+**P3.21 — Store-wide percentage sale (Feature 1)** · *BUILT (Local), awaiting the owner's iPhone check*
+- Owner decisions (2026-11-27): one whole-number percentage (1–90) off every live product, manual on/off switch
+  only, no exclusions, no new order column (no migration 013), existing offers stay, the best single price wins and
+  discounts never stack, coupons cannot be used while the sale is on (A2), original prices are kept.
+- Built 2026-11-28 (uncommitted): settings in `app_settings` (`storewide_discount_active`,
+  `storewide_discount_percent`; no migration); `pricing.js` prices each line at the lowest of regular / live offer /
+  sale (`discountSource`), refuses coupons with `COUPON_NOT_WITH_SALE`; `/api/products` and `/api/wishlist` add
+  `storewide_price` / `storewide_percent`; `/api/offers/active` shows the sale price when it beats an offer;
+  `GET /api/promotions/storewide`; admin `GET/PUT /api/admin/promotions/storewide` (with a preview). Frontend:
+  cards, product page, wishlist and cart show the server's figures; admin card on the Special offers page.
+- Tests: backend `storewide-unit-tests.js` 30/30 (8/8 mutations), guarded `storewide-sale-tests.js` 23/23;
+  frontend `storewide-sale-tests.js` 31/31, 70 suites 1741/1741; browser harness 21/21.
+- Payment snapshots already carry the unit price, so orders record the sale price (`price_at_purchase`); a payment
+  started during the sale keeps its signed price if the sale is switched off before verification.
+- Next action: owner-approved API restart (the local API still runs the old code), iPhone check, local commit.
 
 ### Phase 4 — Content completion
 *Objective: every customer-facing page carries real, owner-approved information.*

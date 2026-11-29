@@ -19,6 +19,62 @@ const CURRENCY = "GHS";
 const MAX_CART_LINES = 50;
 const MAX_QTY_PER_LINE = 50;
 
+/* ---------- Store-wide sale (owner decisions, 2026-11-27) ----------
+   One percentage off every live product, switched on and off by an admin. Stored as two
+   rows in app_settings (migration 003; no new table or column):
+     storewide_discount_active   'true' | 'false'  (anything but exactly 'true' = off)
+     storewide_discount_percent  '1'..'90'         (a whole number; anything else = off)
+   Rules:
+   - The best single price wins and discounts never stack: a line pays the LOWEST of its
+     regular price, its live offer's sale price and the store-wide price. An offer price is
+     never reduced by the store-wide percentage.
+   - Coupons cannot be used while the sale is on (decision A2): COUPON_NOT_WITH_SALE.
+   - products.price is never changed; the sale is applied when prices are calculated.
+   - Read fresh from the database for every calculation (no cache), so the cart quote and
+     the payment always use the setting as it is at that moment. A malformed value means
+     "no sale": it can never produce a price the admin did not set. */
+const STOREWIDE_ACTIVE_KEY = "storewide_discount_active";
+const STOREWIDE_PERCENT_KEY = "storewide_discount_percent";
+const STOREWIDE_MAX_PERCENT = 90;
+const STOREWIDE_OFF = Object.freeze({ active: false, percent: null });
+
+// A stored or submitted percentage: a whole number from 1 to 90, else null.
+function parseStorewidePercent(raw) {
+  if (typeof raw === "number") return Number.isInteger(raw) && raw >= 1 && raw <= STOREWIDE_MAX_PERCENT ? raw : null;
+  if (typeof raw !== "string" || !/^\d{1,2}$/.test(raw.trim())) return null;
+  const n = Number(raw.trim());
+  return n >= 1 && n <= STOREWIDE_MAX_PERCENT ? n : null;
+}
+
+// The two stored values -> { active, percent }. Active only with exactly 'true' AND a valid percentage.
+// `percent` is reported even when the sale is off (it is what the admin last saved), or null.
+function parseStorewide(activeRaw, percentRaw) {
+  const percent = parseStorewidePercent(percentRaw);
+  const active = String(activeRaw === undefined || activeRaw === null ? "" : activeRaw).trim().toLowerCase() === "true" && percent !== null;
+  return { active, percent };
+}
+
+async function readStorewide(db) {
+  const [rows] = await db.query(
+    "SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN (?, ?)",
+    [STOREWIDE_ACTIVE_KEY, STOREWIDE_PERCENT_KEY]
+  );
+  const found = new Map(rows.map(r => [r.setting_key, r.setting_value]));
+  return parseStorewide(found.get(STOREWIDE_ACTIVE_KEY), found.get(STOREWIDE_PERCENT_KEY));
+}
+
+// Store-wide unit price in pesewas: the regular price less the percentage, rounded to the
+// nearest pesewa (half up). Integer maths only.
+function storewideUnitPrice(regularPesewas, percent) {
+  return Math.round((regularPesewas * (100 - percent)) / 100);
+}
+
+// Display fields for a product row (cedis), or nulls while the sale is off.
+function storewideFieldsFor(price, storewide) {
+  if (!storewide || !storewide.active) return { storewide_price: null, storewide_percent: null };
+  return { storewide_price: toCedis(storewideUnitPrice(toPesewas(price), storewide.percent)), storewide_percent: storewide.percent };
+}
+
 class PricingError extends Error {
   constructor(status, code, message, details = {}) {
     super(message);
@@ -94,8 +150,9 @@ async function loadCoupon(db, { couponId, couponCode }) {
  * enough stock, ended offer, invalid coupon).
  *
  * Returns amounts in pesewas:
- * { currency, lines: [{ productId, name, qty, offerId, unitPrice, regularUnitPrice, lineTotal }],
- *   subtotal, discount, total, coupon: { id, code } | null }
+ * { currency, lines: [{ productId, name, qty, offerId, unitPrice, regularUnitPrice, discountSource, lineTotal }],
+ *   subtotal, discount, total, coupon: { id, code } | null, storewide: { active, percent } }
+ * where discountSource is "offer", "storewide" or null (regular price).
  * where total = subtotal − discount: the products only, never a delivery fee.
  */
 async function priceCart(db, { items, couponId = null, couponCode = null }) {
@@ -121,19 +178,30 @@ async function priceCart(db, { items, couponId = null, couponCode = null }) {
     );
   }
 
+  const storewide = await readStorewide(db);
+
   const qtyByProduct = new Map();
   const priced = lines.map(line => {
     const product = productById.get(line.productId);
     if (!product) {
       throw new PricingError(409, "PRODUCT_UNAVAILABLE", "One of the items in your cart is no longer available.", { productId: line.productId });
     }
-    let unitPrice = toPesewas(product.price);
+    const regularUnitPrice = toPesewas(product.price);
+    let unitPrice = regularUnitPrice;
+    let discountSource = null;
     if (line.offerId) {
       const offer = offerRows.find(o => Number(o.offer_id) === line.offerId && Number(o.product_id) === line.productId);
       if (!offer || !Number(offer.is_live)) {
         throw new PricingError(409, "OFFER_UNAVAILABLE", `The offer on "${product.name}" has ended or is no longer available.`, { productId: line.productId, offerId: line.offerId });
       }
       unitPrice = toPesewas(offer.sale_price);
+      discountSource = "offer";
+    }
+    // Best single price: the store-wide price replaces the offer (or regular) price only when it is
+    // strictly lower. Never both. A tie keeps the offer.
+    if (storewide.active) {
+      const salePrice = storewideUnitPrice(regularUnitPrice, storewide.percent);
+      if (salePrice < unitPrice) { unitPrice = salePrice; discountSource = "storewide"; }
     }
     qtyByProduct.set(line.productId, (qtyByProduct.get(line.productId) || 0) + line.qty);
     return {
@@ -142,7 +210,8 @@ async function priceCart(db, { items, couponId = null, couponCode = null }) {
       qty: line.qty,
       offerId: line.offerId,
       unitPrice,
-      regularUnitPrice: toPesewas(product.price),
+      regularUnitPrice,
+      discountSource,
       lineTotal: unitPrice * line.qty,
     };
   });
@@ -158,6 +227,15 @@ async function priceCart(db, { items, couponId = null, couponCode = null }) {
   }
 
   const subtotal = priced.reduce((sum, l) => sum + l.lineTotal, 0);
+
+  // Decision A2: no coupon while the store-wide sale is on. Checked before the coupon is even
+  // looked up, so a valid code is never counted or reported as used. The COUPON_ prefix makes the
+  // cart drop the code and price again, exactly as for any other coupon that can't be used.
+  const couponGiven = (couponId !== undefined && couponId !== null && couponId !== "")
+    || (typeof couponCode === "string" && couponCode.trim() !== "");
+  if (storewide.active && couponGiven) {
+    throw new PricingError(400, "COUPON_NOT_WITH_SALE", `Promo codes can't be used during the ${storewide.percent}% store-wide sale. Your bag already has the sale price.`);
+  }
 
   const coupon = await loadCoupon(db, { couponId, couponCode });
   let discount = 0;
@@ -177,6 +255,7 @@ async function priceCart(db, { items, couponId = null, couponCode = null }) {
     discount,
     total,
     coupon: coupon ? { id: Number(coupon.id), code: coupon.code } : null,
+    storewide: storewide.active ? { active: true, percent: storewide.percent } : { active: false, percent: null },
   };
 }
 
@@ -211,15 +290,19 @@ function quoteForClient(pricing) {
     lines: pricing.lines.map(l => ({
       productId: l.productId, offerId: l.offerId, qty: l.qty, name: l.name,
       unitPrice: toCedis(l.unitPrice), regularUnitPrice: toCedis(l.regularUnitPrice), lineTotal: toCedis(l.lineTotal),
+      discountSource: l.discountSource || null,
     })),
     subtotal: toCedis(pricing.subtotal),
     discount: toCedis(pricing.discount),
     total: toCedis(pricing.total),
     coupon: pricing.coupon,
+    storewide: pricing.storewide || { active: false, percent: null },
   };
 }
 
 module.exports = {
   CURRENCY, PricingError,
   toPesewas, toCedis, hasAtMost2dp, priceCart, signSnapshot, readSignedSnapshot, quoteForClient,
+  STOREWIDE_ACTIVE_KEY, STOREWIDE_PERCENT_KEY, STOREWIDE_MAX_PERCENT, STOREWIDE_OFF,
+  parseStorewidePercent, parseStorewide, readStorewide, storewideUnitPrice, storewideFieldsFor,
 };
