@@ -10,9 +10,9 @@
 //
 // DATABASE-FREE AND NETWORK-ISOLATED BY CONSTRUCTION, same method as
 // password-minimum-tests.js: ./db is replaced in the require cache by an in-memory fake;
-// DB_PORT is 1; MX lookups are stubbed; the only outbound request allowed is the SendGrid
-// send URL, which is answered here by a stub (202 accepted, or 401 "Maximum credits
-// exceeded") and never reaches the network. No real email, account or database is used.
+// DB_PORT is 1; MX lookups are stubbed; the only outbound request allowed is the Brevo
+// send URL, which is answered here by a stub (201 with a messageId, or 401 "Key not
+// found") and never reaches the network. No real email, account or database is used.
 //
 // Run: node tests/registration-email-failure-tests.js
 const path = require("path");
@@ -23,7 +23,7 @@ const SERVER = process.cwd();
 
 const PORT = 5093;
 const BASE = `http://127.0.0.1:${PORT}`;
-const FAKE_KEY = "SG.fake-test-key.not-a-real-key-0000000000";
+const FAKE_KEY = "xkeysib-fake-test-key-not-a-real-key-0000000000";
 const JWT = crypto.randomBytes(32).toString("hex");
 
 let passed = 0, failed = 0;
@@ -38,7 +38,8 @@ Object.assign(process.env, {
   DB_HOST: "127.0.0.1", DB_PORT: "1", DB_NAME: "nf-register-email-no-db",
   JWT_SECRET: JWT,
   PAYMENT_SIGNING_SECRET: "", PAYSTACK_SECRET_KEY: "", PAYSTACK_API_BASE: "",
-  SENDGRID_API_KEY: FAKE_KEY, SENDGRID_FROM_EMAIL: "shop@example.invalid", GOOGLE_CLIENT_ID: "",
+  BREVO_API_KEY: FAKE_KEY, BREVO_SENDER_EMAIL: "shop@example.invalid", BREVO_SANDBOX: "",
+  SENDGRID_API_KEY: "SG.retired-must-not-be-used", SENDGRID_FROM_EMAIL: "retired@example.invalid", GOOGLE_CLIENT_ID: "",
   DEV_EMAIL_LOG: "", NODE_ENV: "", CORS_ORIGINS: "", FRONTEND_URL: "https://shop.example.invalid",
 });
 
@@ -102,18 +103,20 @@ const dbModule = new Module(dbPath);
 dbModule.filename = dbPath; dbModule.loaded = true; dbModule.exports = fakePool;
 require.cache[dbPath] = dbModule;
 
-// ---------- network isolation + SendGrid stub ----------
+// ---------- network isolation + Brevo stub ----------
 require("dns").promises.Resolver.prototype.resolveMx = async function () { return [{ exchange: "mx.example.invalid", priority: 10 }]; };
 const realFetch = globalThis.fetch;
-let sendgridMode = "fail";          // "ok" → 202, "fail" → 401 Maximum credits exceeded
+let providerMode = "fail";          // "ok" → 201 messageId, "fail" → 401 Key not found
 const mails = [];                   // every send attempt the server made
 const outbound = [];                // anything else (must stay empty)
-const PROVIDER_ERROR = '{"errors":[{"message":"Maximum credits exceeded","field":null,"help":null}]}';
+const PROVIDER_ERROR = '{"code":"unauthorized","message":"Key not found"}';
+const requests = [];                // headers and sender of every Brevo request
 globalThis.fetch = async (url, opts = {}) => {
-  if (String(url) === "https://api.sendgrid.com/v3/mail/send") {
+  if (String(url) === "https://api.brevo.com/v3/smtp/email") {
     const body = JSON.parse(opts.body);
-    mails.push({ to: body.personalizations[0].to[0].email, subject: body.subject, html: body.content[0].value, mode: sendgridMode });
-    return sendgridMode === "ok" ? new Response(null, { status: 202 }) : new Response(PROVIDER_ERROR, { status: 401 });
+    requests.push({ method: opts.method, headers: { ...opts.headers }, sender: body.sender, toCount: body.to.length, extraHeaders: body.headers, hasSignal: !!opts.signal });
+    mails.push({ to: body.to[0].email, subject: body.subject, html: body.htmlContent, mode: providerMode });
+    return providerMode === "ok" ? new Response('{"messageId":"<test@smtp-relay.example>"}', { status: 201 }) : new Response(PROVIDER_ERROR, { status: 401 });
   }
   outbound.push(String(url));
   throw new Error("outbound fetch refused in tests");
@@ -138,7 +141,7 @@ const register = (email, fullName = "New Person") => http_("POST", "/api/registe
 const resend = (email, ticket) => http_("POST", "/api/resend-verification", { body: ticket === undefined ? { email } : { email, ticket } });
 const forgot = email => http_("POST", "/api/forgot-password", { body: { email } });
 const login = email => http_("POST", "/api/login", { body: { email, password: PASSWORD } });
-const leaks = r => /Maximum credits|SendGrid|sendgrid|SG\.|errors|field|help|stack/i.test(r.text) || r.text.includes(FAKE_KEY) || r.text.includes(JWT);
+const leaks = r => /Key not found|unauthorized|Brevo|xkeysib|SendGrid|SG\.|stack/i.test(r.text) || r.text.includes(FAKE_KEY) || r.text.includes(JWT);
 const tokenFrom = (html, page) => { const m = new RegExp(`${page}\\?token=([0-9a-f]{64})`).exec(html); return m ? m[1] : null; };
 const sig = payload => { const key = crypto.createHmac("sha256", JWT).update("nf-resend-ticket-v1").digest(); return crypto.createHmac("sha256", key).update(payload).digest("base64url"); };
 const FAIL_MSG = "Your account was created, but we couldn't send the verification email. Please use Resend Verification Email to try again.";
@@ -152,7 +155,7 @@ const GENERIC_FORGOT = { message: "If an account exists with that email, we've s
     for (let i = 0; i < 50; i++) { try { await realFetch(BASE + "/"); break; } catch (e) { await new Promise(r => setTimeout(r, 100)); } }
 
     // ---------- 1. registration, email delivered ----------
-    sendgridMode = "ok";
+    providerMode = "ok";
     let m0 = mails.length;
     let r = await register("ok-person@example.com");
     const okUser = byLower("ok-person@example.com");
@@ -165,8 +168,12 @@ const GENERIC_FORGOT = { message: "If an account exists with that email, we've s
     check("R3 verification token stored only as its SHA-256 hash, expiring in 24 hours",
       !!vTok && !!vRow && vRow.token_hash === sha(vTok) && vRow.token_hash !== vTok && Math.abs(new Date(vRow.expires_at).getTime() - Date.now() - 24 * 3600e3) < 60e3);
 
-    // ---------- 2. registration, email fails (SendGrid out of credits) ----------
-    sendgridMode = "fail";
+    check("R3b the request went to Brevo as POST with the key in the api-key header only, the configured sender, one recipient, a timeout, and no sandbox header",
+      requests.length >= 1 && requests.every(q => q.method === "POST" && q.headers["api-key"] === FAKE_KEY && !q.headers.Authorization && q.sender.email === "shop@example.invalid"
+        && q.sender.name === "NeoFragrances" && q.toCount === 1 && q.hasSignal && q.extraHeaders === undefined), requests.map(q => ({ ...q, headers: Object.keys(q.headers) })));
+
+    // ---------- 2. registration, email fails (Brevo refuses the request) ----------
+    providerMode = "fail";
     m0 = mails.length;
     const usersBefore = Object.keys(users).length;
     r = await register("fail-person@example.com");
@@ -178,7 +185,9 @@ const GENERIC_FORGOT = { message: "If an account exists with that email, we've s
     check("R6 a resend ticket is returned: '<id>.<expiry>.<signature>' for this account, expiring in about 30 minutes",
       typeof ticketA === "string" && ticketA.startsWith(`${failUser.id}.`) && Math.abs(Number(ticketA.split(".")[1]) - Date.now() - 30 * 60e3) < 60e3);
     check("R7 no provider error, key, secret or token text in the response", !leaks(r) && !r.text.includes(tokenFrom(mails[m0]?.html || "", "verify-email.html") || "@@none"), r.text);
-    check("R8 the provider error was logged on the server only", serverErrors.some(e => /Verification email failed to send/.test(e) && /Maximum credits/.test(e)));
+    check("R8b no server log line contains the key, the recipient address or the retired SendGrid values",
+      serverErrors.every(e => !e.includes(FAKE_KEY) && !e.includes("fail-person@example.com") && !e.includes("SG.retired")), serverErrors);
+    check("R8 the provider error was logged on the server only", serverErrors.some(e => /Verification email failed to send/.test(e) && /Brevo API error \(401\): unauthorized: Key not found/.test(e)));
 
     // ---------- 3. duplicate registration ----------
     const before = Object.keys(users).length; m0 = mails.length;
@@ -206,7 +215,7 @@ const GENERIC_FORGOT = { message: "If an account exists with that email, we've s
     r = await register("later-ok@example.com");
     const ticketB = r.data.resendTicket;
     const laterUser = byLower("later-ok@example.com");
-    sendgridMode = "ok"; m0 = mails.length;
+    providerMode = "ok"; m0 = mails.length;
     r = await resend("later-ok@example.com", ticketB);
     const newTok = tokenFrom(mails[m0]?.html || "", "verify-email.html");
     check("V4 resend with the ticket when sending works → 200 emailSent true, one email to that address",
@@ -216,7 +225,7 @@ const GENERIC_FORGOT = { message: "If an account exists with that email, we've s
     check("V6 still not verified after a resend (only the emailed link verifies)", laterUser.email_verified_at === null);
 
     // ---------- 7. resend WITHOUT a valid ticket keeps the generic, non-enumerating answer ----------
-    sendgridMode = "fail";
+    providerMode = "fail";
     await register("no-ticket@example.com");
     const a = await resend("no-ticket@example.com");                       // unverified account, sending fails
     const b = await resend("nobody-here@example.com");                     // no account at all
@@ -239,10 +248,10 @@ const GENERIC_FORGOT = { message: "If an account exists with that email, we've s
     check("V10 an expired (correctly signed) ticket gets only the generic answer", e3.status === 200 && JSON.stringify(e3.data) === JSON.stringify(GENERIC_RESEND), e3.data);
 
     // ---------- 8. Forgot Password unchanged ----------
-    sendgridMode = "fail";
+    providerMode = "fail";
     const f1 = await forgot("existing@example.com");      // account exists, email fails
     const f2 = await forgot("nobody-at-all@example.com"); // no account
-    sendgridMode = "ok"; m0 = mails.length;
+    providerMode = "ok"; m0 = mails.length;
     const f3 = await forgot("ok-person@example.com");     // account exists, email works
     check("F1 Forgot Password: failing send, unknown address and working send all return the identical generic 200",
       [f1, f2, f3].every(x => x.status === 200 && JSON.stringify(x.data) === JSON.stringify(GENERIC_FORGOT)), [f1, f2, f3].map(x => [x.status, x.data]));
@@ -257,7 +266,7 @@ const GENERIC_FORGOT = { message: "If an account exists with that email, we've s
       f4.status === 200 && JSON.stringify(f4.data) === JSON.stringify(GENERIC_FORGOT));
 
     // ---------- 9. isolation ----------
-    check("I1 no request left the process except the stubbed SendGrid URL", outbound.length === 0, outbound);
+    check("I1 no request left the process except the stubbed Brevo URL (SendGrid never called although SENDGRID_* is set)", outbound.length === 0, outbound);
     check("I2 the fake database saw no unexpected statement", unexpected.length === 0, unexpected);
   } catch (err) {
     failed++;
